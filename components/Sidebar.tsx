@@ -25,7 +25,7 @@ export default function Sidebar({ path, nav, planejamento, admin, profileName, o
       <nav className={`side${open ? " open" : ""}`} aria-label="Navegação principal">
         <div className="side-brand">
           <BrandMark />
-          <h1>Controle de Táxis</h1>
+          <h1>Controle de Transporte</h1>
           <button type="button" className="side-close" aria-label="Fechar menu" onClick={onClose}>
             <span />
             <span />

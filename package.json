@@ -1,5 +1,5 @@
 {
-  "name": "controledetaxis",
+  "name": "controledetransporte",
   "private": true,
   "scripts": {
     "dev": "next dev",

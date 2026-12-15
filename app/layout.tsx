@@ -3,8 +3,8 @@ import AuthGate from "@/components/AuthGate";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Controle de Táxis",
-  description: "Solicitação, acompanhamento e conciliação de corridas de táxi",
+  title: "Controle de Transporte",
+  description: "Solicitação, acompanhamento e conciliação de corridas de táxi e roteirização de fretados",
   icons: { icon: "/logo-v.png" },
 };
 

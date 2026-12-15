@@ -1,11 +1,11 @@
-/* Service worker do Controle de Táxis: recebe as notificações push e abre a tela certa ao tocar. */
+/* Service worker do Controle de Transporte: recebe as notificações push e abre a tela certa ao tocar. */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { corpo: e.data ? e.data.text() : "" }; }
-  e.waitUntil(self.registration.showNotification(d.titulo || "Controle de Táxis", {
+  e.waitUntil(self.registration.showNotification(d.titulo || "Controle de Transporte", {
     body: d.corpo || "",
     tag: d.tag || undefined,
     renotify: !!d.tag,

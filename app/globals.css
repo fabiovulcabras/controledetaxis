@@ -520,7 +520,7 @@ th.num { text-align: right; }
 .destino-posicao { display: grid; grid-template-columns: minmax(140px, 1fr) 110px auto auto; gap: 6px; align-items: center; }
 @media (max-width: 560px) { .destino-posicao { grid-template-columns: 1fr 90px; } }
 
-/* ---------- Controle de táxis ---------- */
+/* ---------- Controle de transporte ---------- */
 .protocolo { color: var(--navy); font-family: "Consolas", "SFMono-Regular", ui-monospace, monospace; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .tag.st-solicitada, .tag.st-cancelada { background: var(--slate-100); color: var(--slate-600); }
 .tag.st-enviada, .tag.st-concluida { background: var(--amber-bg); color: var(--amber-900); }

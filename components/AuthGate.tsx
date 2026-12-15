@@ -122,7 +122,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
             <span /><span /><span />
           </button>
           <BrandMark />
-          <strong>Controle de Táxis</strong>
+          <strong>Controle de Transporte</strong>
         </header>
         <Sidebar path={path} nav={menu} planejamento={planejamento} admin={admin} profileName={profile.nome}
           onSignOut={() => { void supabase.auth.signOut(); }} open={menuOpen} onClose={() => setMenuOpen(false)} />
@@ -159,7 +159,7 @@ function Login() {
     <main className="auth-screen">
       <form className="login card" onSubmit={entrar}>
         <div className="login-brand"><BrandMark /></div>
-        <PageHeader title="Entrar no controle de táxis" />
+        <PageHeader title="Entrar no controle de transporte" />
         <label>E-mail<Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Senha<Input type="password" required minLength={6} value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
         {err && <div className="err">{err}</div>}
@@ -188,7 +188,7 @@ function SegundoFator({ modo, onSair }: { modo: "desafio" | "cadastro"; onSair: 
       }
       // Tentativas anteriores não confirmadas atrapalham um novo cadastro
       for (const f of (lista?.all ?? []).filter((x) => x.status !== "verified")) await supabase.auth.mfa.unenroll({ factorId: f.id });
-      const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Controle de Táxis ${new Date().toISOString().slice(0, 10)}` });
+      const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Controle de Transporte ${new Date().toISOString().slice(0, 10)}` });
       if (error || !data) { setErr(`Não foi possível iniciar o cadastro: ${error?.message ?? "sem resposta"}. Confira se o MFA (TOTP) está ligado no Supabase (Authentication › Multi-Factor).`); return; }
       setFator({ id: data.id, qr: data.totp.qr_code, segredo: data.totp.secret });
     })();

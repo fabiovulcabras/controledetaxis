@@ -54,7 +54,7 @@ export function AlertasProvider({ ativo, children }: { ativo: boolean; children:
     if (anterior.current != null && n > anterior.current) {
       bip();
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        new Notification("Controle de Táxis", { body: `${n - anterior.current} nova(s) exceção(ões) para tratar.`, icon: "/logo-v.png", tag: "excecoes" });
+        new Notification("Controle de Transporte", { body: `${n - anterior.current} nova(s) exceção(ões) para tratar.`, icon: "/logo-v.png", tag: "excecoes" });
       }
     }
     anterior.current = n;

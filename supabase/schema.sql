@@ -1,4 +1,4 @@
--- ============ CONTROLE DE TÁXIS — schema Supabase ============
+-- ============ CONTROLE DE TRANSPORTE — schema Supabase ============
 -- Rode este arquivo uma única vez no SQL Editor de um projeto novo.
 -- As funções evitam "select ... into variavel" porque o SQL Editor do Supabase confunde essa forma com criação de tabela.
 create extension if not exists pgcrypto;

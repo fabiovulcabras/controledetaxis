@@ -3,8 +3,8 @@ import type { MetadataRoute } from "next";
 /** Painel instalável (Chrome › Instalar app): o planejamento recebe os alertas mesmo com o painel fechado. */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Controle de Táxis",
-    short_name: "Táxis",
+    name: "Controle de Transporte",
+    short_name: "Transporte",
     start_url: "/",
     scope: "/",
     display: "standalone",

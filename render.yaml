@@ -1,4 +1,4 @@
-# Blueprint do Render para a Evolution API (WhatsApp) usada pelo Controle de Táxis.
+# Blueprint do Render para a Evolution API (WhatsApp) usada pelo Controle de Transporte.
 # O painel continua na Vercel; aqui sobe só a Evolution. Render › New › Blueprint › escolha este repositório.
 # Banco: o próprio Supabase do app, num schema separado "evolution" (não mistura com as tabelas do app).
 services:
@@ -56,7 +56,7 @@ services:
       - key: QRCODE_LIMIT
         value: "30"
       - key: CONFIG_SESSION_PHONE_CLIENT
-        value: Controle de Taxis
+        value: Controle de Transporte
       - key: CONFIG_SESSION_PHONE_NAME
         value: Chrome
       - key: WEBHOOK_GLOBAL_ENABLED

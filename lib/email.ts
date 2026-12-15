@@ -22,7 +22,7 @@ export async function enviarEmailsPlanejamento(db: SupabaseClient, saidas: Saida
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from: process.env.EMAIL_REMETENTE || "Controle de Táxis <onboarding@resend.dev>", to: para, subject: assunto, text: s.texto }),
+        body: JSON.stringify({ from: process.env.EMAIL_REMETENTE || "Controle de Transporte <onboarding@resend.dev>", to: para, subject: assunto, text: s.texto }),
       });
       if (r.ok) enviados++; else console.error("Falha ao enviar e-mail", r.status, await r.text().catch(() => ""));
     } catch (err) {

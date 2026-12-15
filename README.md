@@ -1,4 +1,4 @@
-# Controle de Táxis (Next.js + Supabase + WhatsApp)
+# Controle de Transporte (Next.js + Supabase + WhatsApp)
 
 Plataforma para registrar e validar as corridas de táxi pedidas pelas pessoas autorizadas.
 Toda corrida nasce com um protocolo (`TX-2026-00123`), e só corrida com protocolo é aceita na conciliação da fatura do fornecedor.
