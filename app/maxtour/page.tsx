@@ -7,7 +7,7 @@ import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
-import { SEM_HORARIO, linkGoogleMaps, montarRoteiros, projetar, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, nomeDaRegiao, projetar, semRegiao, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
@@ -142,13 +142,14 @@ export default function Maxtour() {
   const roteiros: Roteiro[] = useMemo(() => (origem && destino && pessoas.length ? montarRoteiros(origem, pessoas, capacidade, destino) : []), [config, pessoas, capacidade]); // eslint-disable-line react-hooks/exhaustive-deps
   const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...(destino ? [destino] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [config, pessoas, pontosEmb]); // eslint-disable-line react-hooks/exhaustive-deps
   const horariosDistintos = new Set(roteiros.map((r) => r.horario ?? "")).size;
-  const semHorario = pessoas.filter((p) => !(p.horario ?? "").trim()).length;
+  const semHorario = pessoas.filter((p) => !turnoDoHorario(p.horario)).length;
+  const foraDasRegioes = useMemo(() => semRegiao(pessoas), [pessoas]);
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
-    [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Horário de trabalho", largura: 20 }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
+    [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Turno (início-fim)", largura: 18 }, { titulo: "Região", largura: 20 }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
       { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Km do roteiro (estimado)", largura: 22, formato: "decimal" }],
-    roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, r.horario ?? SEM_HORARIO, i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
+    roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, r.horario ?? SEM_HORARIO, nomeDaRegiao(r.regiao), i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
 
   return (
     <>
@@ -217,7 +218,8 @@ export default function Maxtour() {
         <div className="resumo-entrada" style={{ marginTop: 16 }}>
           {semEndereco > 0 && <div>{semEndereco} colaborador(es) sem endereço ou cidade no cadastro ficaram de fora.</div>}
           {aproximados > 0 && <div>{aproximados} localizado(s) só pelo bairro ou pela cidade: a posição é aproximada.</div>}
-          {pessoas.length > 0 && semHorario > 0 && <div>{semHorario} colaborador(es) sem horário no cadastro: vão juntos no grupo "{SEM_HORARIO}". Importe a planilha de ativos com a coluna Horario (rode antes supabase/030_colaboradores_horario.sql).</div>}
+          {pessoas.length > 0 && semHorario > 0 && <div>{semHorario} colaborador(es) sem início e fim de turno no cadastro (ex.: "CARGO DE CONFIANCA"): vão juntos no grupo "{SEM_HORARIO}".</div>}
+          {foraDasRegioes.length > 0 && <div><strong>Preciso da sua decisão:</strong> {foraDasRegioes.reduce((s, c) => s + c.pessoas, 0)} colaborador(es) de cidades sem regra ficaram fora dos roteiros: {foraDasRegioes.map((c) => `${c.cidade} (${c.pessoas})`).join(", ")}.</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>
       )}
@@ -226,8 +228,8 @@ export default function Maxtour() {
         <section style={{ marginTop: 16 }}>
           <div className="kpis">
             <KpiCard value={roteiros.length} label="Roteiros" />
-            <KpiCard value={pessoas.length} label="Colaboradores localizados" />
-            <KpiCard value={horariosDistintos} label="Horários de trabalho" />
+            <KpiCard value={roteiros.reduce((s, r) => s + r.pessoas.length, 0)} label="Colaboradores roteirizados" />
+            <KpiCard value={horariosDistintos} label="Turnos (início-fim)" />
             <KpiCard value={`${kmTotal.toLocaleString("pt-BR")} km`} label="Km estimado (soma, só ida)" />
           </div>
           <div className="card" style={{ marginBottom: 14 }}>
@@ -258,7 +260,7 @@ export default function Maxtour() {
             return (
               <details className="card" key={r.numero} style={{ marginBottom: 10 }} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setDestacado(r.numero); }}>
                 <summary style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <span><span style={{ color: cor }}>●</span> <strong>Roteiro {r.numero}</strong> <Badge>{r.pessoas.length} pessoa(s)</Badge> <Badge>{r.horario ?? SEM_HORARIO}</Badge></span>
+                  <span><span style={{ color: cor }}>●</span> <strong>Roteiro {r.numero}</strong> <Badge>{r.pessoas.length} pessoa(s)</Badge> <Badge>{r.horario ?? SEM_HORARIO}</Badge> <Badge>{nomeDaRegiao(r.regiao)}</Badge></span>
                   <span className="texto-fraco">{r.km.toLocaleString("pt-BR")} km (estimado)</span>
                 </summary>
                 <div className="row" style={{ margin: "10px 0" }}>

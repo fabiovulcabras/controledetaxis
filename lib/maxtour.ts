@@ -4,7 +4,7 @@ import { distanciaReta, type Ponto } from "./distancia";
 import type { Ativo } from "./importacao-ativos";
 
 export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (coluna Horario da planilha de ativos). */ horario?: string | null };
-export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number; /** Horário de trabalho de quem vai neste roteiro; null se o cadastro não tem horário. */ horario: string | null };
+export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number; /** Turno (início-fim, ex.: "05:00-14:24") de quem vai neste roteiro; null se o cadastro não tem horário de turno. */ horario: string | null; /** Região atendida (id de REGIOES). */ regiao: string };
 
 const FATOR_RUA = 1.3;
 /** Máximo de pontos no link do Google Maps (origem + paradas). */
@@ -18,47 +18,83 @@ export function textoParaMapa(a: Pick<Ativo, "endereco" | "bairro" | "cidade" | 
 const rumo = (o: Ponto, p: Ponto) => Math.atan2(p.lat - o.lat, (p.lng - o.lng) * Math.cos((o.lat * Math.PI) / 180));
 const kmRua = (a: Ponto, b: Ponto) => distanciaReta(a, b) * FATOR_RUA;
 
-/** Ordem de menor deslocamento saindo da origem: sempre a casa mais próxima da última. */
-function ordenar(origem: Ponto, pessoas: PontoColab[]): PontoColab[] {
+/** Ordem do percurso: começa pela casa mais longe do destino e segue sempre para a casa mais próxima da última (converge para o CD). */
+function ordenar(destino: Ponto, pessoas: PontoColab[]): PontoColab[] {
   const resto = [...pessoas];
   const ordem: PontoColab[] = [];
-  let atual = origem;
+  let m = 0;
+  for (let i = 1; i < resto.length; i++) if (distanciaReta(destino, resto[i].ponto) > distanciaReta(destino, resto[m].ponto)) m = i;
   while (resto.length) {
-    let m = 0;
-    for (let i = 1; i < resto.length; i++) if (distanciaReta(atual, resto[i].ponto) < distanciaReta(atual, resto[m].ponto)) m = i;
     const [p] = resto.splice(m, 1);
-    ordem.push(p); atual = p.ponto;
+    ordem.push(p);
+    m = 0;
+    for (let i = 1; i < resto.length; i++) if (distanciaReta(p.ponto, resto[i].ponto) < distanciaReta(p.ponto, resto[m].ponto)) m = i;
   }
   return ordem;
 }
 
-/** Rótulo de quem não tem horário no cadastro. */
+/** Rótulo de quem não tem horário de turno no cadastro. */
 export const SEM_HORARIO = "Sem horário";
 
-/** Hora inicial de um texto de horário ("07:00 AS 16:48" → 420 minutos), para ordenar os grupos; sem hora, vai para o fim. */
-const minutoInicial = (h: string) => { const m = /(\d{1,2})[:h.]?(\d{2})?/.exec(h); return m ? Number(m[1]) * 60 + Number(m[2] ?? 0) : Infinity; };
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 
 /**
- * Monta os roteiros: primeiro separa as pessoas pelo horário de trabalho (ninguém de horário diferente divide ônibus),
- * depois, dentro de cada horário, agrupa por localização (ver montarGrupo). Os roteiros saem em ordem de horário.
+ * Regiões atendidas. Cada região tem os próprios ônibus: Extrema e Toledo/Munhoz são dedicadas (não levam gente de outras
+ * cidades); Bragança Paulista sai de lá no sentido de Extrema. Cidade fora desta lista não é roteirizada até alguém decidir.
+ */
+export const REGIOES: { id: string; nome: string; cidades: string[] }[] = [
+  { id: "extrema", nome: "Extrema", cidades: ["extrema"] },
+  { id: "toledo-munhoz", nome: "Toledo / Munhoz", cidades: ["toledo", "munhoz"] },
+  { id: "braganca", nome: "Bragança Paulista", cidades: ["braganca paulista"] },
+];
+export const regiaoDaCidade = (cidade: string | null | undefined): string | null => {
+  const c = semAcento(cidade ?? "");
+  return REGIOES.find((r) => r.cidades.includes(c))?.id ?? null;
+};
+export const nomeDaRegiao = (id: string | null) => REGIOES.find((r) => r.id === id)?.nome ?? "";
+
+/** Só o início e o fim do turno: "05:00-11:30/12:30-14:24" → "05:00-14:24"; "13:33 AS 17:33" → "13:33-17:33". Sem duas horas: null. */
+export function turnoDoHorario(horario: string | null | undefined): string | null {
+  const horas = [...String(horario ?? "").matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)].map((m) => `${m[1].padStart(2, "0")}:${m[2]}`);
+  return horas.length >= 2 ? `${horas[0]}-${horas[horas.length - 1]}` : null;
+}
+
+/** Quem não é roteirizado ainda: cidade sem região definida, agrupados por cidade (para perguntar o que fazer). */
+export function semRegiao(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
+  const por = new Map<string, number>();
+  for (const p of pessoas) if (!regiaoDaCidade(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
+}
+
+/**
+ * Monta os roteiros. Ninguém de turno (início e fim) diferente ou de região diferente divide ônibus; dentro de cada
+ * turno e região, agrupa por localização (ver montarGrupo). Saem em ordem de turno e, no mesmo turno, de região.
  */
 export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade: number, destino: Ponto = origem): Roteiro[] {
-  const porHorario = new Map<string, PontoColab[]>();
+  const grupos = new Map<string, PontoColab[]>();
   for (const p of pessoas) {
-    const h = (p.horario ?? "").trim().replace(/\s+/g, " ");
-    porHorario.set(h, [...(porHorario.get(h) ?? []), p]);
+    const regiao = regiaoDaCidade(p.cidade);
+    if (!regiao) continue;
+    const chave = `${turnoDoHorario(p.horario) ?? ""}|${regiao}`;
+    grupos.set(chave, [...(grupos.get(chave) ?? []), p]);
   }
-  const horarios = [...porHorario.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : minutoInicial(a) - minutoInicial(b) || a.localeCompare(b)));
+  const minutos = (t: string) => { const m = /^(\d\d):(\d\d)/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : Infinity; };
+  const ordemRegiao = (id: string) => REGIOES.findIndex((r) => r.id === id);
+  const chaves = [...grupos.keys()].sort((a, b) => {
+    const [ta, ra] = a.split("|"), [tb, rb] = b.split("|");
+    return (ta === "" ? 1 : tb === "" ? -1 : minutos(ta) - minutos(tb) || ta.localeCompare(tb)) || ordemRegiao(ra) - ordemRegiao(rb);
+  });
   const roteiros: Roteiro[] = [];
-  for (const h of horarios) {
-    for (const r of montarGrupo(origem, porHorario.get(h)!, capacidade, destino)) roteiros.push({ ...r, numero: roteiros.length + 1, horario: h || null });
+  for (const k of chaves) {
+    const [turno, regiao] = k.split("|");
+    for (const r of montarGrupo(origem, grupos.get(k)!, capacidade, destino)) roteiros.push({ ...r, numero: roteiros.length + 1, horario: turno || null, regiao });
   }
   return roteiros;
 }
 
 /**
- * Divide as pessoas de um mesmo horário em roteiros de até `capacidade` lugares. Varre ao redor do destino (por ângulo),
- * então cada roteiro fica numa região só; dentro de cada um, a ordem é a do vizinho mais próximo, da origem para fora.
+ * Divide as pessoas de um mesmo turno e região em roteiros de até `capacidade` lugares. Varre ao redor do destino (por
+ * ângulo), então cada roteiro fica numa área só; a ordem de cada um vai da casa mais longe até o CD.
  */
 function montarGrupo(origem: Ponto, pessoas: PontoColab[], capacidade: number, destino: Ponto): Roteiro[] {
   const cap = Math.max(1, Math.floor(capacidade));
@@ -68,11 +104,11 @@ function montarGrupo(origem: Ponto, pessoas: PontoColab[], capacidade: number, d
   const tam = grupos ? Math.ceil(porAngulo.length / grupos) : cap; // grupos de tamanho parecido
   const roteiros: Roteiro[] = [];
   for (let i = 0; i < porAngulo.length; i += tam) {
-    const ordem = ordenar(origem, porAngulo.slice(i, i + tam));
+    const ordem = ordenar(destino, porAngulo.slice(i, i + tam));
     let km = 0, ant = origem;
     for (const p of ordem) { km += kmRua(ant, p.ponto); ant = p.ponto; }
     km += kmRua(ant, destino);
-    roteiros.push({ numero: roteiros.length + 1, pessoas: ordem, km: Math.round(km * 10) / 10, horario: null });
+    roteiros.push({ numero: roteiros.length + 1, pessoas: ordem, km: Math.round(km * 10) / 10, horario: null, regiao: "" });
   }
   return roteiros;
 }
