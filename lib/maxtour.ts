@@ -36,9 +36,10 @@ function ordenar(origem: Ponto, pessoas: PontoColab[]): PontoColab[] {
  * Divide as pessoas em roteiros de até `capacidade` lugares. Varre ao redor da origem (por ângulo), então cada roteiro
  * fica numa região só; dentro de cada um, a ordem é a do vizinho mais próximo, da origem para fora.
  */
-export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade: number): Roteiro[] {
+export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade: number, destino: Ponto = origem): Roteiro[] {
   const cap = Math.max(1, Math.floor(capacidade));
-  const porAngulo = [...pessoas].sort((a, b) => rumo(origem, a.ponto) - rumo(origem, b.ponto));
+  // Todos convergem para o destino (CD): a varredura por ângulo é feita ao redor dele
+  const porAngulo = [...pessoas].sort((a, b) => rumo(destino, a.ponto) - rumo(destino, b.ponto));
   const grupos = Math.ceil(porAngulo.length / cap);
   const tam = grupos ? Math.ceil(porAngulo.length / grupos) : cap; // grupos de tamanho parecido
   const roteiros: Roteiro[] = [];
@@ -46,15 +47,16 @@ export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade:
     const ordem = ordenar(origem, porAngulo.slice(i, i + tam));
     let km = 0, ant = origem;
     for (const p of ordem) { km += kmRua(ant, p.ponto); ant = p.ponto; }
+    km += kmRua(ant, destino);
     roteiros.push({ numero: roteiros.length + 1, pessoas: ordem, km: Math.round(km * 10) / 10 });
   }
   return roteiros;
 }
 
-/** Link do Google Maps com o percurso (origem → casas). Passa de MAX_PONTOS_LINK, o link leva só os primeiros. */
-export function linkGoogleMaps(origem: Ponto, r: Roteiro): { url: string; cortado: boolean } {
-  const casas = r.pessoas.slice(0, MAX_PONTOS_LINK - 1);
-  const pts = [origem, ...casas.map((p) => p.ponto)].map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`);
+/** Link do Google Maps com o percurso (saída → casas → destino). Passa de MAX_PONTOS_LINK, o link leva só as primeiras casas. */
+export function linkGoogleMaps(origem: Ponto, r: Roteiro, destino: Ponto = origem): { url: string; cortado: boolean } {
+  const casas = r.pessoas.slice(0, MAX_PONTOS_LINK - 2);
+  const pts = [origem, ...casas.map((p) => p.ponto), destino].map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`);
   return { url: `https://www.google.com/maps/dir/${pts.join("/")}`, cortado: r.pessoas.length > casas.length };
 }
 

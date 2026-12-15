@@ -9,7 +9,7 @@ import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
 import { linkGoogleMaps, montarRoteiros, projetar, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
-type Unidade = { id: string; nome: string };
+type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
 type Horario = { id: string; nome: string; horario_chegada: string };
 type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number; lng: number };
@@ -26,8 +26,7 @@ const faltaTabela = (m: string) => /does not exist|could not find the table|sche
 
 export default function Maxtour() {
   const { confirmar, avisar } = useRetorno();
-  const [unidades, setUnidades] = useState<Unidade[]>([]);
-  const [unidadeId, setUnidadeId] = useState("");
+  const [config, setConfig] = useState<Config | null>(null);
   const [capacidade, setCapacidade] = useState(44);
   const [horarios, setHorarios] = useState<Horario[]>([]);
   const [pontosEmb, setPontosEmb] = useState<PontoEmbarque[]>([]);
@@ -40,7 +39,6 @@ export default function Maxtour() {
   const [naoAchados, setNaoAchados] = useState<string[]>([]);
   const [aproximados, setAproximados] = useState(0);
   const [semEndereco, setSemEndereco] = useState(0);
-  const [origem, setOrigem] = useState<Ponto | null>(null);
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
   const [destacado, setDestacado] = useState<number | null>(null);
@@ -56,12 +54,28 @@ export default function Maxtour() {
   };
 
   useEffect(() => {
-    supabase.from("unidades").select("id,nome").eq("ativo", true).order("nome").then(({ data }) => {
-      setUnidades((data ?? []) as Unidade[]);
-      if (data?.length === 1) setUnidadeId(data[0].id);
-    });
     void carregarCadastros();
+    void carregarConfig();
   }, []);
+
+  /** Saída e chegada dos ônibus (tabela maxtour_config). A saída é localizada no Google Maps uma vez e guardada. */
+  const carregarConfig = async () => {
+    const { data, error } = await supabase.from("maxtour_config").select("saida_nome,saida_endereco,saida_lat,saida_lng,chegada_nome,chegada_lat,chegada_lng").eq("id", 1).maybeSingle();
+    if (error) { setErroTabelas(faltaTabela(error.message) ? "O banco ainda não tem as tabelas do Maxtour. Rode supabase/028_maxtour.sql e supabase/029_maxtour_saida_chegada.sql no SQL Editor do Supabase e recarregue a página." : error.message); return; }
+    if (!data) { setErroTabelas("Falta a linha de saída e chegada. Rode supabase/029_maxtour_saida_chegada.sql no SQL Editor do Supabase."); return; }
+    let c = data as Config;
+    if (c.saida_lat == null || c.saida_lng == null) {
+      try {
+        const r = await chamarApi<Resposta>("/api/maxtour/localizar", { itens: [{ id: "s", texto: c.saida_endereco }] });
+        const g = r.pontos[0];
+        if (g?.lat != null && g.lng != null) {
+          await supabase.from("maxtour_config").update({ saida_lat: g.lat, saida_lng: g.lng, atualizado_em: new Date().toISOString() }).eq("id", 1);
+          c = { ...c, saida_lat: g.lat, saida_lng: g.lng };
+        }
+      } catch { /* a saída continua sem coordenadas: a tela avisa ao montar o roteiro */ }
+    }
+    setConfig(c);
+  };
 
   const adicionarHorario = async () => {
     if (!novoHorario.hora) { avisar("Informe o horário limite de chegada.", "erro"); return; }
@@ -95,8 +109,8 @@ export default function Maxtour() {
 
   /** Lê os colaboradores ativos do cadastro (Importação de Ativos) e localiza no Google Maps os que ainda não têm coordenadas. */
   const carregar = async () => {
-    setErro(""); setPessoas([]); setNaoAchados([]); setOrigem(null); setDestacado(null);
-    if (!unidadeId) { setErro("Escolha antes a unidade (ponto de partida do roteiro)."); return; }
+    setErro(""); setPessoas([]); setNaoAchados([]); setDestacado(null);
+    if (!config || config.saida_lat == null || config.saida_lng == null) { setErro("Não consegui localizar o ponto de saída dos ônibus no mapa. Confira o endereço em maxtour_config e recarregue a página."); return; }
     try {
       setProgresso("Lendo o cadastro de colaboradores…");
       const lidos = await supabase.from("colaboradores").select(COLUNAS).eq("ativo", true).order("nome").limit(5000);
@@ -109,10 +123,7 @@ export default function Maxtour() {
         setProgresso(`Localizando endereços no Google Maps: ${i} de ${pendentes.length}…`);
         await chamarApi("/api/extras/localizar", { ids: pendentes.slice(i, i + LOTE).map((c) => c.id) });
       }
-      const [novos, u] = await Promise.all([
-        pendentes.length ? supabase.from("colaboradores").select(COLUNAS).eq("ativo", true).limit(5000) : Promise.resolve({ data: comEnd, error: null }),
-        chamarApi<Resposta>("/api/maxtour/localizar", { unidade_id: unidadeId, itens: [] }),
-      ]);
+      const novos = pendentes.length ? await supabase.from("colaboradores").select(COLUNAS).eq("ativo", true).limit(5000) : { data: comEnd, error: null };
       if (novos.error) throw new Error(novos.error.message);
       const base = ((novos.data ?? []) as Colab[]).filter((c) => c.endereco && c.cidade);
       const achadas: PontoColab[] = [], falhas: string[] = [];
@@ -121,13 +132,15 @@ export default function Maxtour() {
         else falhas.push(`${c.nome} (${c.codigo})`);
       }
       setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
-      setOrigem(u.unidade?.ponto ?? null); setPessoas(achadas); setNaoAchados(falhas);
+      setPessoas(achadas); setNaoAchados(falhas);
     } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível carregar os colaboradores."); }
     finally { setProgresso(""); }
   };
 
-  const roteiros: Roteiro[] = useMemo(() => (origem && pessoas.length ? montarRoteiros(origem, pessoas, capacidade) : []), [origem, pessoas, capacidade]);
-  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [origem, pessoas, pontosEmb]);
+  const origem: Ponto | null = config && config.saida_lat != null && config.saida_lng != null ? { lat: config.saida_lat, lng: config.saida_lng } : null;
+  const destino: Ponto | null = config ? { lat: config.chegada_lat, lng: config.chegada_lng } : null;
+  const roteiros: Roteiro[] = useMemo(() => (origem && destino && pessoas.length ? montarRoteiros(origem, pessoas, capacidade, destino) : []), [config, pessoas, capacidade]); // eslint-disable-line react-hooks/exhaustive-deps
+  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...(destino ? [destino] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [config, pessoas, pontosEmb]); // eslint-disable-line react-hooks/exhaustive-deps
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
@@ -183,12 +196,11 @@ export default function Maxtour() {
       <section className="card" style={{ marginTop: 16 }}>
         <h3 style={{ marginTop: 0 }}>Roteiro</h3>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14, alignItems: "flex-end" }}>
-          <Campo rotulo="Unidade (ponto de partida)">
-            <select value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
-              <option value="">Escolha…</option>
-              {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
-            </select>
-          </Campo>
+          <div>
+            <small className="texto-fraco bloco">Todos os ônibus saem de</small>
+            <strong>{config?.saida_endereco ?? "…"}</strong>
+            <small className="texto-fraco bloco" style={{ marginTop: 6 }}>e chegam em {config ? `${config.chegada_lat.toFixed(6)}, ${config.chegada_lng.toFixed(6)}` : "…"} ({config?.chegada_nome ?? "CD"})</small>
+          </div>
           <Campo rotulo="Lugares por veículo" ajuda="Cada roteiro leva até esta quantidade de colaboradores.">
             <input type="number" min={1} max={200} value={capacidade} onChange={(e) => setCapacidade(Math.max(1, Number(e.target.value) || 1))} />
           </Campo>
@@ -228,15 +240,16 @@ export default function Maxtour() {
                 );
               })}
               {pontosEmb.map((p) => { const q = proj(p); return <rect key={p.id} x={q.x - 5} y={q.y - 5} width={10} height={10} fill="#111827" transform={`rotate(45 ${q.x} ${q.y})`}><title>{`Ponto: ${p.nome}`}</title></rect>; })}
-              {origem && (() => { const q = proj(origem); return <g><circle cx={q.x} cy={q.y} r={9} fill="#fff" stroke="#0D2C54" strokeWidth={3} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#0D2C54">Unidade</text></g>; })()}
+              {origem && (() => { const q = proj(origem); return <g><circle cx={q.x} cy={q.y} r={9} fill="#fff" stroke="#0D2C54" strokeWidth={3} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#0D2C54">Saída</text></g>; })()}
+              {destino && (() => { const q = proj(destino); return <g><rect x={q.x - 9} y={q.y - 9} width={18} height={18} fill="#15803d" stroke="#fff" strokeWidth={2} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#15803d">Chegada (CD)</text></g>; })()}
             </svg>
-            <small className="texto-fraco">Esquema dos pontos (sem ruas). Losangos pretos são os pontos pré-definidos. Para ver o percurso nas ruas, abra o roteiro no Google Maps.</small>
+            <small className="texto-fraco">Esquema dos pontos (sem ruas). Losangos pretos são os pontos pré-definidos. Saída em círculo, chegada (CD) em quadrado verde. Para ver o percurso nas ruas, abra o roteiro no Google Maps.</small>
           </div>
           <div className="row" style={{ marginBottom: 14 }}>
             <button type="button" className="ghost" onClick={exportar}>Exportar roteiros (Excel)</button>
           </div>
           {roteiros.map((r) => {
-            const { url, cortado } = linkGoogleMaps(origem!, r);
+            const { url, cortado } = linkGoogleMaps(origem!, r, destino!);
             const cor = CORES[(r.numero - 1) % CORES.length];
             return (
               <details className="card" key={r.numero} style={{ marginBottom: 10 }} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setDestacado(r.numero); }}>
