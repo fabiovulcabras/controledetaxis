@@ -7,7 +7,7 @@ const linha = (codigo: string, nome: string, cargo = "AUXILIAR LOGISTICA", setor
   l[0] = codigo; l[1] = nome; l[4] = cargo; l[6] = setor; l[9] = admissao; l[16] = "1";
   return l;
 };
-const colab = (codigo: string, nome: string, ativo = true): Colaborador => ({ id: `id-${codigo}`, codigo, nome, cargo: "AUXILIAR LOGISTICA", setor: "LOGISTICA - DTC", admissao: "2024-03-25", situacao: "1", endereco: null, bairro: null, cidade: null, uf: null, cep: null, nascimento: null, ativo });
+const colab = (codigo: string, nome: string, ativo = true): Colaborador => ({ id: `id-${codigo}`, codigo, nome, cargo: "AUXILIAR LOGISTICA", setor: "LOGISTICA - DTC", admissao: "2024-03-25", situacao: "1", endereco: null, bairro: null, cidade: null, uf: null, cep: null, nascimento: null, horario: null, ativo });
 
 describe("importação de ativos", () => {
   it("lê o modelo do RH", () => {
@@ -57,5 +57,14 @@ describe("importação de ativos", () => {
     expect(planilhaSuspeita(40, 100)).toBe(true);
     expect(planilhaSuspeita(5, 10)).toBe(false);
     expect(planilhaSuspeita(10, 300)).toBe(false);
+  });
+});
+
+describe("horário de trabalho", () => {
+  it("lê o horário em texto ou como hora do Excel", async () => {
+    const { lerHorarioCelula } = await import("../lib/importacao-ativos");
+    expect(lerHorarioCelula("07:00  AS 16:48")).toBe("07:00 AS 16:48");
+    expect(lerHorarioCelula("0.2916666667")).toBe("07:00");
+    expect(lerHorarioCelula("")).toBeNull();
   });
 });

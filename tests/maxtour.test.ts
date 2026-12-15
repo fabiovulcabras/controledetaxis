@@ -19,6 +19,13 @@ describe("roteirização Maxtour", () => {
     expect(b.km).not.toBe(a.km);
     expect(linkGoogleMaps(origem, b, cd).url.endsWith("/-22.830000,-46.330000")).toBe(true);
   });
+  it("separa por horário de trabalho e ordena os grupos", () => {
+    const g = gente.map((p, i) => ({ ...p, horario: i % 2 ? "14:00 AS 22:00" : "06:00 AS 14:00" }));
+    const r = montarRoteiros(origem, g, 44);
+    expect(r.map((x) => x.horario)).toEqual(["06:00 AS 14:00", "14:00 AS 22:00"]);
+    expect(r.map((x) => x.numero)).toEqual([1, 2]);
+    expect(r.every((x) => new Set(x.pessoas.map((p) => p.horario)).size === 1)).toBe(true);
+  });
   it("sem gente não há roteiro", () => expect(montarRoteiros(origem, [], 4)).toEqual([]));
   it("monta o texto do endereço e o link", () => {
     expect(textoParaMapa({ endereco: "Rua A, 1", bairro: "Centro", cidade: "Extrema", uf: "MG" })).toBe("Rua A, 1, Centro, Extrema - MG, Brasil");

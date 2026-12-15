@@ -3,8 +3,8 @@
 import { distanciaReta, type Ponto } from "./distancia";
 import type { Ativo } from "./importacao-ativos";
 
-export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto };
-export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number };
+export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (coluna Horario da planilha de ativos). */ horario?: string | null };
+export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number; /** Horário de trabalho de quem vai neste roteiro; null se o cadastro não tem horário. */ horario: string | null };
 
 const FATOR_RUA = 1.3;
 /** Máximo de pontos no link do Google Maps (origem + paradas). */
@@ -32,11 +32,35 @@ function ordenar(origem: Ponto, pessoas: PontoColab[]): PontoColab[] {
   return ordem;
 }
 
+/** Rótulo de quem não tem horário no cadastro. */
+export const SEM_HORARIO = "Sem horário";
+
+/** Hora inicial de um texto de horário ("07:00 AS 16:48" → 420 minutos), para ordenar os grupos; sem hora, vai para o fim. */
+const minutoInicial = (h: string) => { const m = /(\d{1,2})[:h.]?(\d{2})?/.exec(h); return m ? Number(m[1]) * 60 + Number(m[2] ?? 0) : Infinity; };
+
 /**
- * Divide as pessoas em roteiros de até `capacidade` lugares. Varre ao redor da origem (por ângulo), então cada roteiro
- * fica numa região só; dentro de cada um, a ordem é a do vizinho mais próximo, da origem para fora.
+ * Monta os roteiros: primeiro separa as pessoas pelo horário de trabalho (ninguém de horário diferente divide ônibus),
+ * depois, dentro de cada horário, agrupa por localização (ver montarGrupo). Os roteiros saem em ordem de horário.
  */
 export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade: number, destino: Ponto = origem): Roteiro[] {
+  const porHorario = new Map<string, PontoColab[]>();
+  for (const p of pessoas) {
+    const h = (p.horario ?? "").trim().replace(/\s+/g, " ");
+    porHorario.set(h, [...(porHorario.get(h) ?? []), p]);
+  }
+  const horarios = [...porHorario.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : minutoInicial(a) - minutoInicial(b) || a.localeCompare(b)));
+  const roteiros: Roteiro[] = [];
+  for (const h of horarios) {
+    for (const r of montarGrupo(origem, porHorario.get(h)!, capacidade, destino)) roteiros.push({ ...r, numero: roteiros.length + 1, horario: h || null });
+  }
+  return roteiros;
+}
+
+/**
+ * Divide as pessoas de um mesmo horário em roteiros de até `capacidade` lugares. Varre ao redor do destino (por ângulo),
+ * então cada roteiro fica numa região só; dentro de cada um, a ordem é a do vizinho mais próximo, da origem para fora.
+ */
+function montarGrupo(origem: Ponto, pessoas: PontoColab[], capacidade: number, destino: Ponto): Roteiro[] {
   const cap = Math.max(1, Math.floor(capacidade));
   // Todos convergem para o destino (CD): a varredura por ângulo é feita ao redor dele
   const porAngulo = [...pessoas].sort((a, b) => rumo(destino, a.ponto) - rumo(destino, b.ponto));
@@ -48,7 +72,7 @@ export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade:
     let km = 0, ant = origem;
     for (const p of ordem) { km += kmRua(ant, p.ponto); ant = p.ponto; }
     km += kmRua(ant, destino);
-    roteiros.push({ numero: roteiros.length + 1, pessoas: ordem, km: Math.round(km * 10) / 10 });
+    roteiros.push({ numero: roteiros.length + 1, pessoas: ordem, km: Math.round(km * 10) / 10, horario: null });
   }
   return roteiros;
 }

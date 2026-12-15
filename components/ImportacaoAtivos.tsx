@@ -45,7 +45,7 @@ export default function ImportacaoAtivos() {
 
   const carregarCadastro = async () => {
     const [c, p] = await Promise.all([
-      lerTodos<Colaborador & { admissao: string | null }>("colaboradores", "id,codigo,nome,cargo,setor,admissao,situacao,ativo,endereco,bairro,cidade,uf,cep,nascimento"),
+      lerTodos<Colaborador & { admissao: string | null }>("colaboradores", "id,codigo,nome,cargo,setor,admissao,situacao,ativo,endereco,bairro,cidade,uf,cep,nascimento,horario"),
       lerTodos<Pessoa>("solicitantes", "id,nome,matricula,ativo", (q) => q.not("matricula", "is", null)),
     ]);
     setCadastro(c); setPessoas(p);
@@ -85,7 +85,7 @@ export default function ImportacaoAtivos() {
   };
   // Nascimento só é gravado quando a planilha o traz; senão o upsert apagaria o que já estava no cadastro
   const campos = (a: Ativo) => ({ codigo: a.codigo, nome: a.nome, cargo: a.cargo, setor: a.setor, admissao: a.admissao, situacao: a.situacao,
-    endereco: a.endereco, bairro: a.bairro, cidade: a.cidade, uf: a.uf, cep: a.cep, ...(a.nascimento ? { nascimento: a.nascimento } : {}) });
+    endereco: a.endereco, bairro: a.bairro, cidade: a.cidade, uf: a.uf, cep: a.cep, ...(a.nascimento ? { nascimento: a.nascimento } : {}), ...(a.horario ? { horario: a.horario } : {}) });
 
   const alternar = (conj: Set<string>, set: (s: Set<string>) => void, codigo: string) => {
     const novo = new Set(conj);

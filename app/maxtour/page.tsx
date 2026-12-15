@@ -7,19 +7,19 @@ import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
-import { linkGoogleMaps, montarRoteiros, projetar, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, linkGoogleMaps, montarRoteiros, projetar, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
 type Horario = { id: string; nome: string; horario_chegada: string };
 type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number; lng: number };
-type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null };
+type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; horario: string | null };
 type Resposta = { unidade: { ponto: Ponto; texto: string } | null; pontos: { id: string; lat: number | null; lng: number | null }[] };
 
 const CORES = ["#0D2C54", "#d97706", "#15803d", "#b91c1c", "#7c3aed", "#0e7490", "#be185d", "#4d7c0f", "#c2410c", "#475569"];
 const LOTE = 25;
 const L = 860, A = 520;
-const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em";
+const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em,horario";
 const geoVencida = (c: Colab) => c.lat == null || !c.geo_em || Date.now() - new Date(c.geo_em).getTime() > 30 * 86400_000;
 const hora = (t: string) => t.slice(0, 5);
 const faltaTabela = (m: string) => /does not exist|could not find the table|schema cache/i.test(m);
@@ -128,7 +128,7 @@ export default function Maxtour() {
       const base = ((novos.data ?? []) as Colab[]).filter((c) => c.endereco && c.cidade);
       const achadas: PontoColab[] = [], falhas: string[] = [];
       for (const c of base) {
-        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, ponto: { lat: c.lat, lng: c.lng } });
+        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario, ponto: { lat: c.lat, lng: c.lng } });
         else falhas.push(`${c.nome} (${c.codigo})`);
       }
       setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
@@ -141,12 +141,14 @@ export default function Maxtour() {
   const destino: Ponto | null = config ? { lat: config.chegada_lat, lng: config.chegada_lng } : null;
   const roteiros: Roteiro[] = useMemo(() => (origem && destino && pessoas.length ? montarRoteiros(origem, pessoas, capacidade, destino) : []), [config, pessoas, capacidade]); // eslint-disable-line react-hooks/exhaustive-deps
   const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...(destino ? [destino] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [config, pessoas, pontosEmb]); // eslint-disable-line react-hooks/exhaustive-deps
+  const horariosDistintos = new Set(roteiros.map((r) => r.horario ?? "")).size;
+  const semHorario = pessoas.filter((p) => !(p.horario ?? "").trim()).length;
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
-    [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
+    [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Horário de trabalho", largura: 20 }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
       { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Km do roteiro (estimado)", largura: 22, formato: "decimal" }],
-    roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
+    roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, r.horario ?? SEM_HORARIO, i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
 
   return (
     <>
@@ -215,6 +217,7 @@ export default function Maxtour() {
         <div className="resumo-entrada" style={{ marginTop: 16 }}>
           {semEndereco > 0 && <div>{semEndereco} colaborador(es) sem endereço ou cidade no cadastro ficaram de fora.</div>}
           {aproximados > 0 && <div>{aproximados} localizado(s) só pelo bairro ou pela cidade: a posição é aproximada.</div>}
+          {pessoas.length > 0 && semHorario > 0 && <div>{semHorario} colaborador(es) sem horário no cadastro: vão juntos no grupo "{SEM_HORARIO}". Importe a planilha de ativos com a coluna Horario (rode antes supabase/030_colaboradores_horario.sql).</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>
       )}
@@ -224,6 +227,7 @@ export default function Maxtour() {
           <div className="kpis">
             <KpiCard value={roteiros.length} label="Roteiros" />
             <KpiCard value={pessoas.length} label="Colaboradores localizados" />
+            <KpiCard value={horariosDistintos} label="Horários de trabalho" />
             <KpiCard value={`${kmTotal.toLocaleString("pt-BR")} km`} label="Km estimado (soma, só ida)" />
           </div>
           <div className="card" style={{ marginBottom: 14 }}>
@@ -254,7 +258,7 @@ export default function Maxtour() {
             return (
               <details className="card" key={r.numero} style={{ marginBottom: 10 }} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setDestacado(r.numero); }}>
                 <summary style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <span><span style={{ color: cor }}>●</span> <strong>Roteiro {r.numero}</strong> <Badge>{r.pessoas.length} pessoa(s)</Badge></span>
+                  <span><span style={{ color: cor }}>●</span> <strong>Roteiro {r.numero}</strong> <Badge>{r.pessoas.length} pessoa(s)</Badge> <Badge>{r.horario ?? SEM_HORARIO}</Badge></span>
                   <span className="texto-fraco">{r.km.toLocaleString("pt-BR")} km (estimado)</span>
                 </summary>
                 <div className="row" style={{ margin: "10px 0" }}>

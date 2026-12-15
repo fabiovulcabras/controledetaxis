@@ -15,11 +15,13 @@ export type Ativo = {
   endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; cep: string | null;
   /** AAAA-MM-DD; só vem se a planilha tiver a coluna Nascimento. */
   nascimento: string | null;
+  /** Horário de trabalho como veio na planilha (coluna Horario); vazio se a planilha não tem a coluna. */
+  horario: string | null;
 };
 export type Colaborador = Ativo & { id: string; ativo: boolean };
 
 /** Colunas do modelo enviado pelo RH. Só Código e Nome são obrigatórias. */
-export const COLUNAS_ATIVOS = ["Código", "Nome", "Cargo", "Nome Lotacao", "Admissao", "Situacao", "Endereco", "Bairro", "Cidade", "CEP", "Nascimento"] as const;
+export const COLUNAS_ATIVOS = ["Código", "Nome", "Cargo", "Nome Lotacao", "Admissao", "Situacao", "Endereco", "Bairro", "Cidade", "CEP", "Nascimento", "Horario"] as const;
 type ColunaAtivos = (typeof COLUNAS_ATIVOS)[number];
 
 /** Código como texto estável: 15000923, "15000923" e "15000923.0" viram a mesma coisa. */
@@ -41,6 +43,17 @@ export function lerDataCelula(valor: string | null | undefined): string | null {
   if (br) return `${br[3]}-${br[2].padStart(2, "0")}-${br[1].padStart(2, "0")}`;
   const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
+}
+
+/** Horário da célula: hora gravada como fração do dia no Excel (0.2916 = 07:00) vira HH:MM; texto fica como está, sem espaços repetidos. */
+export function lerHorarioCelula(valor: string | null | undefined): string | null {
+  const t = String(valor ?? "").trim().replace(/\s+/g, " ");
+  if (!t) return null;
+  if (/^0?\.\d+$/.test(t)) {
+    const min = Math.round(Number(t) * 1440);
+    return `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  }
+  return t;
 }
 
 export function lerAtivos(linhas: string[][]): { registros: Ativo[]; erros: string[]; avisos: string[] } {
@@ -77,7 +90,7 @@ export function lerAtivos(linhas: string[][]): { registros: Ativo[]; erros: stri
       codigo, nome, cargo: pegar(l, "Cargo") || null, setor: pegar(l, "Nome Lotacao") || null,
       admissao: lerDataCelula(admissao), situacao: pegar(l, "Situacao") || null,
       endereco: pegar(l, "Endereco") || null, bairro: pegar(l, "Bairro") || null, cidade: cidade || null, uf: ufDoCep(cep), cep,
-      nascimento: lerDataCelula(pegar(l, "Nascimento")),
+      nascimento: lerDataCelula(pegar(l, "Nascimento")), horario: lerHorarioCelula(pegar(l, "Horario")),
     });
   });
   return { registros, erros, avisos };
@@ -101,7 +114,9 @@ const mesmosDados = (a: Ativo, b: Ativo) =>
   && (a.endereco ?? "") === (b.endereco ?? "") && (a.bairro ?? "") === (b.bairro ?? "") && (a.cidade ?? "") === (b.cidade ?? "")
   && (a.uf ?? "") === (b.uf ?? "") && (a.cep ?? "") === (b.cep ?? "")
   // Nascimento só conta se a planilha o trouxe: sem a coluna, o que já está no cadastro fica como está
-  && (a.nascimento == null || a.nascimento === (b.nascimento ?? null));
+  && (a.nascimento == null || a.nascimento === (b.nascimento ?? null))
+  // Horario também só conta se a planilha o trouxe
+  && (a.horario == null || a.horario === (b.horario ?? null));
 
 /** O código do colaborador é a chave: o nome pode mudar (casamento, correção) sem virar "novo + ausente". */
 export function compararAtivos(arquivo: Ativo[], cadastro: Colaborador[]): ResultadoComparacao {
