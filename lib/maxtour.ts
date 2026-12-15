@@ -187,3 +187,11 @@ export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm
   const pontosVazios = comPos.filter((p) => !usados.has(p.id) && turnosComGente.has(p.turno));
   return { associacoes, pontosVazios, semPontos };
 }
+
+/** Por que o colaborador não entra nos roteiros (null se entra). Não cobre quem nem chegou a ser localizado no mapa. */
+export function motivoForaDoRoteiro(p: PontoColab): string | null {
+  if (p.proprio) return "Transporte próprio (definido no cadastro)";
+  if (transportePropio(p.cidade)) return `Transporte próprio (cidade ${(p.cidade ?? "").toUpperCase()})`;
+  if (!regiaoDaCidade(p.cidade)) return `Cidade sem regra de roteirização (${(p.cidade ?? "sem cidade").toUpperCase()}): aguardando sua decisão`;
+  return null;
+}

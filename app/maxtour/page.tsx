@@ -7,7 +7,7 @@ import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
-import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, associarPontos, RAIO_PONTO_KM, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, motivoForaDoRoteiro, associarPontos, RAIO_PONTO_KM, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
@@ -41,6 +41,7 @@ export default function Maxtour() {
   const [semEndereco, setSemEndereco] = useState(0);
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
+  const [foraLocal, setForaLocal] = useState<{ codigo: string; nome: string; cidade: string; motivo: string }[]>([]);
   const [destacado, setDestacado] = useState<number | null>(null);
 
   const carregarCadastros = async () => {
@@ -129,7 +130,7 @@ export default function Maxtour() {
 
   /** Lê os colaboradores ativos do cadastro (Importação de Ativos) e localiza no Google Maps os que ainda não têm coordenadas. */
   const carregar = async () => {
-    setErro(""); setPessoas([]); setNaoAchados([]); setDestacado(null);
+    setErro(""); setPessoas([]); setNaoAchados([]); setForaLocal([]); setDestacado(null);
     if (!config || config.saida_lat == null || config.saida_lng == null) { setErro("Não consegui localizar o ponto de saída dos ônibus no mapa. Confira o endereço em maxtour_config e recarregue a página."); return; }
     try {
       setProgresso("Lendo o cadastro de colaboradores…");
@@ -138,6 +139,7 @@ export default function Maxtour() {
       const todos = (lidos.data ?? []) as Colab[];
       const comEnd = todos.filter((c) => c.endereco && c.cidade);
       setSemEndereco(todos.length - comEnd.length);
+      const semEnd = todos.filter((c) => !(c.endereco && c.cidade)).map((c) => ({ codigo: c.codigo, nome: c.nome, cidade: c.cidade ?? "", motivo: !c.endereco && !c.cidade ? "Sem endereço e sem cidade no cadastro" : !c.endereco ? "Sem endereço no cadastro" : "Sem cidade no cadastro" }));
       const pendentes = comEnd.filter(geoVencida);
       for (let i = 0; i < pendentes.length; i += LOTE) {
         setProgresso(`Localizando endereços no Google Maps: ${i} de ${pendentes.length}…`);
@@ -149,10 +151,10 @@ export default function Maxtour() {
       const achadas: PontoColab[] = [], falhas: string[] = [];
       for (const c of base) {
         if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario_fixo || c.horario, proprio: !!c.transporte_proprio, ponto: { lat: c.lat, lng: c.lng } });
-        else falhas.push(`${c.nome} (${c.codigo})`);
+        else { falhas.push(`${c.nome} (${c.codigo})`); semEnd.push({ codigo: c.codigo, nome: c.nome, cidade: c.cidade ?? "", motivo: "Endereço não encontrado no mapa" }); }
       }
       setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
-      setPessoas(achadas); setNaoAchados(falhas);
+      setPessoas(achadas); setNaoAchados(falhas); setForaLocal(semEnd);
     } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível carregar os colaboradores."); }
     finally { setProgresso(""); }
   };
@@ -167,6 +169,7 @@ export default function Maxtour() {
   const proprio = useMemo(() => comTransportePropio(pessoas), [pessoas]);
   const pontosAssoc = useMemo(() => associarPontos(pessoas, pontosEmb), [pessoas, pontosEmb]);
   const longe = pontosAssoc.associacoes.filter((a) => a.longe);
+  const foraDosRoteiros = useMemo(() => [...foraLocal, ...pessoas.flatMap((p) => { const m = motivoForaDoRoteiro(p); return m ? [{ codigo: p.codigo, nome: p.nome, cidade: p.cidade ?? "", motivo: m }] : []; })].sort((a, b) => a.motivo.localeCompare(b.motivo) || a.nome.localeCompare(b.nome)), [foraLocal, pessoas]);
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
@@ -177,6 +180,10 @@ export default function Maxtour() {
   const exportarPontos = () => baixarXlsx("colaboradores-pontos-maxtour.xlsx", "Pontos",
     [{ titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 }, { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Turno", largura: 14 }, { titulo: "Rota", largura: 20 }, { titulo: "Ponto mais próximo", largura: 44 }, { titulo: "Distância (km)", largura: 14, formato: "decimal" }, { titulo: "Situação", largura: 18 }],
     pontosAssoc.associacoes.map((a) => [a.pessoa.codigo, a.pessoa.nome, a.pessoa.endereco, a.pessoa.bairro, a.pessoa.cidade, a.ponto.turno, a.ponto.rota, a.ponto.nome, a.km, a.longe ? `Mais de ${RAIO_PONTO_KM} km` : "Dentro do raio"]));
+
+  const exportarFora = () => baixarXlsx("fora-dos-roteiros-maxtour.xlsx", "Fora dos roteiros",
+    [{ titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 }, { titulo: "Cidade", largura: 22 }, { titulo: "Motivo", largura: 60 }],
+    foraDosRoteiros.map((f) => [f.codigo, f.nome, f.cidade, f.motivo]));
 
   return (
     <>
@@ -250,6 +257,21 @@ export default function Maxtour() {
           {foraDasRegioes.length > 0 && <div><strong>Preciso da sua decisão:</strong> {foraDasRegioes.reduce((s, c) => s + c.pessoas, 0)} colaborador(es) de cidades sem regra ficaram fora dos roteiros: {foraDasRegioes.map((c) => `${c.cidade} (${c.pessoas})`).join(", ")}.</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>
+      )}
+
+      {(pessoas.length > 0 || foraLocal.length > 0) && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <h3 style={{ marginTop: 0 }}>Colaboradores fora dos roteiros <Badge>{foraDosRoteiros.length}</Badge></h3>
+          {foraDosRoteiros.length === 0 ? <small className="texto-fraco">Todos os colaboradores ativos entraram nos roteiros.</small> : (
+            <>
+              <div className="row" style={{ marginBottom: 10 }}><button type="button" className="ghost" onClick={exportarFora}>Exportar lista (Excel)</button></div>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Colaborador</th><th>Código</th><th>Cidade</th><th>Motivo</th></tr></thead>
+                <tbody>{foraDosRoteiros.map((f) => <tr key={f.codigo}><td>{f.nome}</td><td>{f.codigo}</td><td>{f.cidade || "—"}</td><td>{f.motivo}</td></tr>)}</tbody>
+              </table></div>
+            </>
+          )}
+        </section>
       )}
 
       {pessoas.length > 0 && (
