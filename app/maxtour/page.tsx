@@ -12,7 +12,7 @@ import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTranspo
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
 type Horario = { id: string; nome: string; horario_chegada: string };
-type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number; lng: number };
+type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; rota: string | null; turno: string | null; horario_passagem: string | null };
 type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; horario: string | null };
 type Resposta = { unidade: { ponto: Ponto; texto: string } | null; pontos: { id: string; lat: number | null; lng: number | null }[] };
 
@@ -46,11 +46,31 @@ export default function Maxtour() {
   const carregarCadastros = async () => {
     const [h, p] = await Promise.all([
       supabase.from("maxtour_horarios").select("id,nome,horario_chegada").eq("ativo", true).order("horario_chegada"),
-      supabase.from("maxtour_pontos").select("id,nome,endereco,bairro,cidade,uf,lat,lng").eq("ativo", true).order("nome"),
+      supabase.from("maxtour_pontos").select("id,nome,endereco,bairro,cidade,uf,lat,lng,rota,turno,horario_passagem").eq("ativo", true).order("rota").order("horario_passagem"),
     ]);
     const e = h.error ?? p.error;
     if (e) { setErroTabelas(faltaTabela(e.message) ? "O banco ainda não tem as tabelas do Maxtour. Rode supabase/028_maxtour.sql no SQL Editor do Supabase e recarregue a página." : e.message); return; }
-    setErroTabelas(""); setHorarios((h.data ?? []) as Horario[]); setPontosEmb((p.data ?? []) as PontoEmbarque[]);
+    setErroTabelas(""); setHorarios((h.data ?? []) as Horario[]);
+    let lista = (p.data ?? []) as PontoEmbarque[];
+    setPontosEmb(lista);
+    // Pontos cadastrados sem coordenadas (ex.: carga em lote) são localizados no Google Maps e guardados
+    const faltam = lista.filter((x) => x.lat == null || x.lng == null);
+    if (faltam.length) {
+      try {
+        for (let i = 0; i < faltam.length; i += LOTE) {
+          setProgresso(`Localizando os pontos pré-definidos: ${i} de ${faltam.length}…`);
+          const parte = faltam.slice(i, i + LOTE);
+          const r = await chamarApi<Resposta>("/api/maxtour/localizar", { itens: parte.map((x) => ({ id: x.id, texto: textoParaMapa({ endereco: x.endereco, bairro: x.bairro, cidade: x.cidade, uf: x.uf }) })) });
+          for (const g of r.pontos) {
+            if (g.lat == null || g.lng == null) continue;
+            const { error: e2 } = await supabase.from("maxtour_pontos").update({ lat: g.lat, lng: g.lng }).eq("id", g.id);
+            if (!e2) lista = lista.map((x) => (x.id === g.id ? { ...x, lat: g.lat, lng: g.lng } : x));
+          }
+          setPontosEmb(lista);
+        }
+      } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível localizar os pontos pré-definidos."); }
+      finally { setProgresso(""); }
+    }
   };
 
   useEffect(() => {
@@ -140,7 +160,7 @@ export default function Maxtour() {
   const origem: Ponto | null = config && config.saida_lat != null && config.saida_lng != null ? { lat: config.saida_lat, lng: config.saida_lng } : null;
   const destino: Ponto | null = config ? { lat: config.chegada_lat, lng: config.chegada_lng } : null;
   const roteiros: Roteiro[] = useMemo(() => (origem && destino && pessoas.length ? montarRoteiros(origem, pessoas, capacidade, destino) : []), [config, pessoas, capacidade]); // eslint-disable-line react-hooks/exhaustive-deps
-  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...(destino ? [destino] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [config, pessoas, pontosEmb]); // eslint-disable-line react-hooks/exhaustive-deps
+  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...(destino ? [destino] : []), ...pontosEmb.filter((p) => p.lat != null && p.lng != null).map((p) => ({ lat: p.lat!, lng: p.lng! })), ...pessoas.map((p) => p.ponto)], L, A), [config, pessoas, pontosEmb]); // eslint-disable-line react-hooks/exhaustive-deps
   const horariosDistintos = new Set(roteiros.map((r) => r.horario ?? "")).size;
   const semHorario = pessoas.filter((p) => !turnoDoHorario(p.horario)).length;
   const foraDasRegioes = useMemo(() => semRegiao(pessoas), [pessoas]);
@@ -176,11 +196,11 @@ export default function Maxtour() {
       <section className="card" style={{ marginTop: 16 }}>
         <h3 style={{ marginTop: 0 }}>Pontos pré-definidos <Badge>{pontosEmb.length}</Badge></h3>
         {pontosEmb.length > 0 && (
-          <div className="tw" style={{ marginBottom: 12, maxHeight: 320, overflow: "auto" }}>
+          <div className="tw" style={{ marginBottom: 12, maxHeight: 420, overflow: "auto" }}>
             <table>
-              <thead><tr><th>Ponto</th><th>Endereço</th><th>Cidade</th><th /></tr></thead>
+              <thead><tr><th>Rota</th><th>Horário</th><th>Ponto</th><th>Endereço</th><th>Mapa</th><th /></tr></thead>
               <tbody>{pontosEmb.map((p) => (
-                <tr key={p.id}><td>{p.nome}</td><td>{[p.endereco, p.bairro].filter(Boolean).join(", ")}</td><td>{[p.cidade, p.uf].filter(Boolean).join(" / ")}</td>
+                <tr key={p.id}><td>{p.rota ?? "—"}</td><td>{p.horario_passagem ? p.horario_passagem.slice(0, 5) : "—"}</td><td>{p.nome}</td><td>{[p.endereco, p.bairro].filter(Boolean).join(", ")}</td><td>{p.lat != null ? "✓" : <Badge variant="warning">Sem posição</Badge>}</td>
                   <td><button type="button" className="ghost" onClick={() => remover("maxtour_pontos", p.id, `Remover o ponto ${p.nome}?`)}>Remover</button></td></tr>
               ))}</tbody>
             </table>
@@ -247,7 +267,7 @@ export default function Maxtour() {
                   </g>
                 );
               })}
-              {pontosEmb.map((p) => { const q = proj(p); return <rect key={p.id} x={q.x - 5} y={q.y - 5} width={10} height={10} fill="#111827" transform={`rotate(45 ${q.x} ${q.y})`}><title>{`Ponto: ${p.nome}`}</title></rect>; })}
+              {pontosEmb.filter((p) => p.lat != null && p.lng != null).map((p) => { const q = proj({ lat: p.lat!, lng: p.lng! }); return <rect key={p.id} x={q.x - 5} y={q.y - 5} width={10} height={10} fill="#111827" transform={`rotate(45 ${q.x} ${q.y})`}><title>{`Ponto: ${p.nome}`}</title></rect>; })}
               {origem && (() => { const q = proj(origem); return <g><circle cx={q.x} cy={q.y} r={9} fill="#fff" stroke="#0D2C54" strokeWidth={3} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#0D2C54">Saída</text></g>; })()}
               {destino && (() => { const q = proj(destino); return <g><rect x={q.x - 9} y={q.y - 9} width={18} height={18} fill="#15803d" stroke="#fff" strokeWidth={2} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#15803d">Chegada (CD)</text></g>; })()}
             </svg>
