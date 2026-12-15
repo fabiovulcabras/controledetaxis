@@ -7,19 +7,19 @@ import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
-import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, associarPontos, RAIO_PONTO_KM, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
 type Horario = { id: string; nome: string; horario_chegada: string };
 type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; rota: string | null; turno: string | null; horario_passagem: string | null };
-type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; horario: string | null };
+type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; horario: string | null; horario_fixo: string | null; transporte_proprio: boolean | null };
 type Resposta = { unidade: { ponto: Ponto; texto: string } | null; pontos: { id: string; lat: number | null; lng: number | null }[] };
 
 const CORES = ["#0D2C54", "#d97706", "#15803d", "#b91c1c", "#7c3aed", "#0e7490", "#be185d", "#4d7c0f", "#c2410c", "#475569"];
 const LOTE = 25;
 const L = 860, A = 520;
-const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em,horario";
+const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em,horario,horario_fixo,transporte_proprio";
 const geoVencida = (c: Colab) => c.lat == null || !c.geo_em || Date.now() - new Date(c.geo_em).getTime() > 30 * 86400_000;
 const hora = (t: string) => t.slice(0, 5);
 const faltaTabela = (m: string) => /does not exist|could not find the table|schema cache/i.test(m);
@@ -148,7 +148,7 @@ export default function Maxtour() {
       const base = ((novos.data ?? []) as Colab[]).filter((c) => c.endereco && c.cidade);
       const achadas: PontoColab[] = [], falhas: string[] = [];
       for (const c of base) {
-        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario, ponto: { lat: c.lat, lng: c.lng } });
+        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario_fixo || c.horario, proprio: !!c.transporte_proprio, ponto: { lat: c.lat, lng: c.lng } });
         else falhas.push(`${c.nome} (${c.codigo})`);
       }
       setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
@@ -165,12 +165,18 @@ export default function Maxtour() {
   const semHorario = pessoas.filter((p) => !turnoDoHorario(p.horario)).length;
   const foraDasRegioes = useMemo(() => semRegiao(pessoas), [pessoas]);
   const proprio = useMemo(() => comTransportePropio(pessoas), [pessoas]);
+  const pontosAssoc = useMemo(() => associarPontos(pessoas, pontosEmb), [pessoas, pontosEmb]);
+  const longe = pontosAssoc.associacoes.filter((a) => a.longe);
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
     [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Turno (início-fim)", largura: 18 }, { titulo: "Região", largura: 20 }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
       { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Km do roteiro (estimado)", largura: 22, formato: "decimal" }],
     roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, r.horario ?? SEM_HORARIO, nomeDaRegiao(r.regiao), i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
+
+  const exportarPontos = () => baixarXlsx("colaboradores-pontos-maxtour.xlsx", "Pontos",
+    [{ titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 }, { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Turno", largura: 14 }, { titulo: "Rota", largura: 20 }, { titulo: "Ponto mais próximo", largura: 44 }, { titulo: "Distância (km)", largura: 14, formato: "decimal" }, { titulo: "Situação", largura: 18 }],
+    pontosAssoc.associacoes.map((a) => [a.pessoa.codigo, a.pessoa.nome, a.pessoa.endereco, a.pessoa.bairro, a.pessoa.cidade, a.ponto.turno, a.ponto.rota, a.ponto.nome, a.km, a.longe ? `Mais de ${RAIO_PONTO_KM} km` : "Dentro do raio"]));
 
   return (
     <>
@@ -244,6 +250,33 @@ export default function Maxtour() {
           {foraDasRegioes.length > 0 && <div><strong>Preciso da sua decisão:</strong> {foraDasRegioes.reduce((s, c) => s + c.pessoas, 0)} colaborador(es) de cidades sem regra ficaram fora dos roteiros: {foraDasRegioes.map((c) => `${c.cidade} (${c.pessoas})`).join(", ")}.</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>
+      )}
+
+      {pessoas.length > 0 && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <h3 style={{ marginTop: 0 }}>Colaboradores x pontos pré-definidos</h3>
+          <div className="kpis">
+            <KpiCard value={pontosAssoc.associacoes.length - longe.length} label={`Até ${RAIO_PONTO_KM} km de um ponto`} />
+            <KpiCard value={longe.length} label={`Mais de ${RAIO_PONTO_KM} km do ponto`} />
+            <KpiCard value={pontosAssoc.pontosVazios.length} label="Pontos sem ninguém" />
+            <KpiCard value={pontosAssoc.semPontos.length} label="Turno sem pontos cadastrados" />
+          </div>
+          <small className="texto-fraco">Distância em linha reta, até o ponto mais próximo do mesmo turno e da mesma região. Turnos com pontos: 05:00-14:24 e 07:55-17:19.</small>
+          <div className="row" style={{ margin: "10px 0" }}><button type="button" className="ghost" onClick={exportarPontos}>Exportar colaboradores e pontos (Excel)</button></div>
+          {longe.length > 0 && (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Colaborador</th><th>Endereço</th><th>Turno</th><th>Ponto mais próximo</th><th>Km</th></tr></thead>
+              <tbody>{[...longe].sort((x, y) => y.km - x.km).map((a) => (
+                <tr key={a.pessoa.id}><td>{a.pessoa.nome}</td><td>{[a.pessoa.endereco, a.pessoa.bairro, a.pessoa.cidade].filter(Boolean).join(", ")}</td><td>{a.ponto.turno}</td><td>{a.ponto.rota} · {a.ponto.nome}</td><td><Badge variant="warning">{a.km.toLocaleString("pt-BR")}</Badge></td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+          {pontosAssoc.pontosVazios.length > 0 && (
+            <details style={{ marginTop: 10 }}><summary style={{ cursor: "pointer" }}>Pontos sem nenhum colaborador ({pontosAssoc.pontosVazios.length})</summary>
+              <ul style={{ margin: "8px 0 0", paddingLeft: 20 }}>{pontosAssoc.pontosVazios.map((p) => <li key={p.id}>{p.turno} · {p.rota} · {p.nome}</li>)}</ul>
+            </details>
+          )}
+        </section>
       )}
 
       {roteiros.length > 0 && (

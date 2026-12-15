@@ -3,7 +3,7 @@
 import { distanciaReta, type Ponto } from "./distancia";
 import type { Ativo } from "./importacao-ativos";
 
-export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (coluna Horario da planilha de ativos). */ horario?: string | null };
+export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (horario_fixo do cadastro, ou a coluna Horario da planilha de ativos). */ horario?: string | null; /** Transporte próprio definido no cadastro: fica fora dos roteiros. */ proprio?: boolean };
 export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number; /** Turno (início-fim, ex.: "05:00-14:24") de quem vai neste roteiro; null se o cadastro não tem horário de turno. */ horario: string | null; /** Região atendida (id de REGIOES). */ regiao: string };
 
 const FATOR_RUA = 1.3;
@@ -65,14 +65,14 @@ export function turnoDoHorario(horario: string | null | undefined): string | nul
 /** Quem usa transporte próprio (cidades de CIDADES_TRANSPORTE_PROPRIO), agrupados por cidade. */
 export function comTransportePropio(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (transportePropio(p.cidade)) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (p.proprio || transportePropio(p.cidade)) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
 /** Quem não é roteirizado e ninguém definiu o que fazer: cidade sem região nem transporte próprio, agrupados por cidade (para perguntar). */
 export function semRegiao(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (!regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!p.proprio && !regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
@@ -84,7 +84,7 @@ export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade:
   const grupos = new Map<string, PontoColab[]>();
   for (const p of pessoas) {
     const regiao = regiaoDaCidade(p.cidade);
-    if (!regiao) continue;
+    if (!regiao || p.proprio) continue;
     const chave = `${turnoDoHorario(p.horario) ?? ""}|${regiao}`;
     grupos.set(chave, [...(grupos.get(chave) ?? []), p]);
   }
@@ -140,4 +140,50 @@ export function projetar(pontos: Ponto[], largura: number, altura: number, marge
   const escala = Math.min((largura - 2 * margem) / Math.max(x1 - x0, 1e-6), (altura - 2 * margem) / Math.max(y1 - y0, 1e-6));
   const dx = (largura - (x1 - x0) * escala) / 2, dy = (altura - (y1 - y0) * escala) / 2;
   return (p) => ({ x: dx + (p.lng * k - x0) * escala, y: altura - (dy + (p.lat - y0) * escala) });
+}
+
+/** Distância máxima (km, em linha reta) que o colaborador anda de casa até o ponto. */
+export const RAIO_PONTO_KM = 1;
+/** Turno do cadastro de colaboradores → turno dos pontos pré-definidos (o ônibus chega um pouco depois do fim real). */
+export const TURNOS_PONTOS: Record<string, string> = { "05:00-14:24": "05:00-14:48", "07:55-17:19": "08:00-18:00" };
+
+export type PontoEmb = { id: string; nome: string; rota: string | null; turno: string | null; lat: number | null; lng: number | null };
+export type Associacao = { pessoa: PontoColab; ponto: PontoEmb; km: number; longe: boolean };
+export type ResultadoPontos = {
+  associacoes: Associacao[];
+  /** Pontos do turno e da região sem nenhum colaborador associado. */
+  pontosVazios: PontoEmb[];
+  /** Colaboradores roteirizáveis cujo turno não tem pontos cadastrados. */
+  semPontos: PontoColab[];
+};
+
+/** Região de uma rota de pontos pelo nome ("Bragança 1", "Extrema 2", "Toledo / Munhoz"…). */
+export function regiaoDaRota(rota: string | null | undefined): string | null {
+  const r = semAcento(rota ?? "");
+  return r.startsWith("braganca") ? "braganca" : r.startsWith("extrema") ? "extrema" : r.startsWith("toledo") ? "toledo-munhoz" : null;
+}
+
+/**
+ * Liga cada colaborador ao ponto mais próximo do mesmo turno e da mesma região (linha reta). Passou de RAIO_PONTO_KM
+ * fica marcado como "longe". Quem tem transporte próprio ou cidade sem região fica de fora.
+ */
+export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm = RAIO_PONTO_KM): ResultadoPontos {
+  const comPos = pontos.filter((p) => p.lat != null && p.lng != null && p.turno);
+  const associacoes: Associacao[] = [], semPontos: PontoColab[] = [];
+  const usados = new Set<string>();
+  for (const pessoa of pessoas) {
+    const regiao = regiaoDaCidade(pessoa.cidade);
+    if (pessoa.proprio || !regiao) continue;
+    const t = turnoDoHorario(pessoa.horario);
+    const turnoPonto = t ? TURNOS_PONTOS[t] : undefined;
+    const cands = turnoPonto ? comPos.filter((p) => p.turno === turnoPonto && regiaoDaRota(p.rota) === regiao) : [];
+    if (!cands.length) { semPontos.push(pessoa); continue; }
+    let melhor = cands[0], d = Infinity;
+    for (const c of cands) { const x = distanciaReta(pessoa.ponto, { lat: c.lat!, lng: c.lng! }); if (x < d) { d = x; melhor = c; } }
+    usados.add(melhor.id);
+    associacoes.push({ pessoa, ponto: melhor, km: Math.round(d * 100) / 100, longe: d > raioKm });
+  }
+  const turnosComGente = new Set(associacoes.map((a) => a.ponto.turno));
+  const pontosVazios = comPos.filter((p) => !usados.has(p.id) && turnosComGente.has(p.turno));
+  return { associacoes, pontosVazios, semPontos };
 }

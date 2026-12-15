@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comTransportePropio, linkGoogleMaps, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { associarPontos, comTransportePropio, linkGoogleMaps, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -47,5 +47,21 @@ describe("roteirização Maxtour", () => {
     const l = linkGoogleMaps(origem, r);
     expect(l.url.startsWith("https://www.google.com/maps/dir/-22.850000,-46.320000/")).toBe(true);
     expect(l.cortado).toBe(false);
+  });
+});
+
+describe("colaboradores x pontos", () => {
+  const adm = (id: string, lat: number, lng: number, extra: Partial<PontoColab> = {}): PontoColab => ({ ...pessoa(Number(id), lat, lng), horario: "07:55-12:00/13:00-17:19", ...extra });
+  const pt = (id: string, lat: number, lng: number, turno = "08:00-18:00", rota = "Extrema 1") => ({ id, nome: `Ponto ${id}`, rota, turno, lat, lng });
+  it("liga ao ponto mais próximo do mesmo turno e região e marca quem passa de 1 km", () => {
+    const r = associarPontos([adm("1", -22.85, -46.32), adm("2", -22.85, -46.30)], [pt("a", -22.8505, -46.32), pt("b", -22.9, -46.5), pt("c", -22.85, -46.32, "05:00-14:48"), pt("d", -22.85, -46.32, "08:00-18:00", "Toledo")]);
+    expect(r.associacoes.map((a) => [a.pessoa.id, a.ponto.id, a.longe])).toEqual([["1", "a", false], ["2", "a", true]]);
+    expect(r.pontosVazios.map((p) => p.id).sort()).toEqual(["b", "d"]);
+  });
+  it("transporte próprio, turno sem pontos e cidade sem região ficam fora", () => {
+    const r = associarPontos([adm("1", -22.85, -46.32, { proprio: true }), adm("2", -22.85, -46.32, { horario: "14:24-23:34" }), adm("3", -22.85, -46.32, { cidade: "Joanópolis" })], [pt("a", -22.85, -46.32)]);
+    expect(r.associacoes).toEqual([]);
+    expect(r.semPontos.map((p) => p.id)).toEqual(["2"]);
+    expect(montarRoteiros(origem, [adm("1", -22.85, -46.32, { proprio: true })], 4)).toEqual([]);
   });
 });
