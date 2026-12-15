@@ -1,73 +1,133 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { chamarApi } from "@/lib/api";
 import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
-import { lerPlanilhaXlsx } from "@/lib/xlsx-leitura";
-import { lerAtivos } from "@/lib/importacao-ativos";
+import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
 import { linkGoogleMaps, montarRoteiros, projetar, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Unidade = { id: string; nome: string };
 type Ponto = { lat: number; lng: number };
+type Horario = { id: string; nome: string; horario_chegada: string };
+type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number; lng: number };
+type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null };
 type Resposta = { unidade: { ponto: Ponto; texto: string } | null; pontos: { id: string; lat: number | null; lng: number | null }[] };
+
 const CORES = ["#0D2C54", "#d97706", "#15803d", "#b91c1c", "#7c3aed", "#0e7490", "#be185d", "#4d7c0f", "#c2410c", "#475569"];
-const LOTE = 20;
+const LOTE = 25;
 const L = 860, A = 520;
+const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em";
+const geoVencida = (c: Colab) => c.lat == null || !c.geo_em || Date.now() - new Date(c.geo_em).getTime() > 30 * 86400_000;
+const hora = (t: string) => t.slice(0, 5);
+const faltaTabela = (m: string) => /does not exist|could not find the table|schema cache/i.test(m);
 
 export default function Maxtour() {
+  const { confirmar, avisar } = useRetorno();
   const [unidades, setUnidades] = useState<Unidade[]>([]);
   const [unidadeId, setUnidadeId] = useState("");
   const [capacidade, setCapacidade] = useState(44);
-  const [arquivo, setArquivo] = useState("");
+  const [horarios, setHorarios] = useState<Horario[]>([]);
+  const [pontosEmb, setPontosEmb] = useState<PontoEmbarque[]>([]);
+  const [erroTabelas, setErroTabelas] = useState("");
+  const [novoHorario, setNovoHorario] = useState({ nome: "", hora: "" });
+  const [novoPonto, setNovoPonto] = useState({ nome: "", endereco: "", bairro: "", cidade: "", uf: "MG" });
+  const [salvando, setSalvando] = useState(false);
+
   const [pessoas, setPessoas] = useState<PontoColab[]>([]);
   const [naoAchados, setNaoAchados] = useState<string[]>([]);
+  const [aproximados, setAproximados] = useState(0);
   const [semEndereco, setSemEndereco] = useState(0);
   const [origem, setOrigem] = useState<Ponto | null>(null);
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
-  const [avisos, setAvisos] = useState<string[]>([]);
   const [destacado, setDestacado] = useState<number | null>(null);
+
+  const carregarCadastros = async () => {
+    const [h, p] = await Promise.all([
+      supabase.from("maxtour_horarios").select("id,nome,horario_chegada").eq("ativo", true).order("horario_chegada"),
+      supabase.from("maxtour_pontos").select("id,nome,endereco,bairro,cidade,uf,lat,lng").eq("ativo", true).order("nome"),
+    ]);
+    const e = h.error ?? p.error;
+    if (e) { setErroTabelas(faltaTabela(e.message) ? "O banco ainda não tem as tabelas do Maxtour. Rode supabase/028_maxtour.sql no SQL Editor do Supabase e recarregue a página." : e.message); return; }
+    setErroTabelas(""); setHorarios((h.data ?? []) as Horario[]); setPontosEmb((p.data ?? []) as PontoEmbarque[]);
+  };
 
   useEffect(() => {
     supabase.from("unidades").select("id,nome").eq("ativo", true).order("nome").then(({ data }) => {
       setUnidades((data ?? []) as Unidade[]);
       if (data?.length === 1) setUnidadeId(data[0].id);
     });
+    void carregarCadastros();
   }, []);
 
-  const importar = async (f: File) => {
-    setErro(""); setAvisos([]); setPessoas([]); setNaoAchados([]); setOrigem(null); setDestacado(null);
+  const adicionarHorario = async () => {
+    if (!novoHorario.hora) { avisar("Informe o horário limite de chegada.", "erro"); return; }
+    setSalvando(true);
+    const { error } = await supabase.from("maxtour_horarios").insert({ nome: novoHorario.nome.trim() || `Chegada até ${novoHorario.hora}`, horario_chegada: novoHorario.hora });
+    setSalvando(false);
+    if (error) { avisar(error.message, "erro"); return; }
+    setNovoHorario({ nome: "", hora: "" }); await carregarCadastros();
+  };
+
+  const adicionarPonto = async () => {
+    const { nome, endereco, bairro, cidade, uf } = novoPonto;
+    if (!nome.trim() || !endereco.trim() || !cidade.trim()) { avisar("Informe nome, endereço e cidade do ponto.", "erro"); return; }
+    setSalvando(true);
+    try {
+      const r = await chamarApi<Resposta>("/api/maxtour/localizar", { itens: [{ id: "p", texto: textoParaMapa({ endereco, bairro, cidade, uf }) }] });
+      const g = r.pontos[0];
+      if (g?.lat == null || g.lng == null) { avisar("Não achei esse endereço no Google Maps. Confira rua, número e cidade.", "erro"); return; }
+      const { error } = await supabase.from("maxtour_pontos").insert({ nome: nome.trim(), endereco: endereco.trim(), bairro: bairro.trim() || null, cidade: cidade.trim(), uf: uf.trim().toUpperCase() || null, lat: g.lat, lng: g.lng });
+      if (error) throw new Error(error.message);
+      setNovoPonto({ nome: "", endereco: "", bairro: "", cidade: "", uf: novoPonto.uf }); await carregarCadastros();
+    } catch (e) { avisar(e instanceof Error ? e.message : "Não foi possível salvar o ponto.", "erro"); }
+    finally { setSalvando(false); }
+  };
+
+  const remover = async (tabela: "maxtour_horarios" | "maxtour_pontos", id: string, titulo: string) => {
+    if (!(await confirmar({ titulo, texto: "O cadastro será removido da lista.", confirmar: "Remover" }))) return;
+    const { error } = await supabase.from(tabela).update({ ativo: false }).eq("id", id);
+    if (error) avisar(error.message, "erro"); else await carregarCadastros();
+  };
+
+  /** Lê os colaboradores ativos do cadastro (Importação de Ativos) e localiza no Google Maps os que ainda não têm coordenadas. */
+  const carregar = async () => {
+    setErro(""); setPessoas([]); setNaoAchados([]); setOrigem(null); setDestacado(null);
     if (!unidadeId) { setErro("Escolha antes a unidade (ponto de partida do roteiro)."); return; }
     try {
-      setArquivo(f.name);
-      const { registros, erros, avisos: av } = lerAtivos(await lerPlanilhaXlsx(await f.arrayBuffer()));
-      if (erros.length) { setErro(erros.slice(0, 5).join(" ")); return; }
-      const comEnd = registros.filter((r) => r.endereco && r.cidade);
-      setSemEndereco(registros.length - comEnd.length);
-      setAvisos(av.slice(0, 5));
-      const achadas: PontoColab[] = [], falhas: string[] = [];
-      let o: Ponto | null = null;
-      for (let i = 0; i < comEnd.length || i === 0; i += LOTE) {
-        setProgresso(`Localizando endereços no Google Maps: ${Math.min(i, comEnd.length)} de ${comEnd.length}…`);
-        const parte = comEnd.slice(i, i + LOTE);
-        const r = await chamarApi<Resposta>("/api/maxtour/localizar", { unidade_id: i === 0 ? unidadeId : undefined, itens: parte.map((a) => ({ id: a.codigo, texto: textoParaMapa(a) })) });
-        if (r.unidade) o = r.unidade.ponto;
-        for (const a of parte) {
-          const p = r.pontos.find((x) => x.id === a.codigo);
-          if (p?.lat != null && p.lng != null) achadas.push({ id: a.codigo, codigo: a.codigo, nome: a.nome, endereco: a.endereco ?? "", bairro: a.bairro, cidade: a.cidade, uf: a.uf, ponto: { lat: p.lat, lng: p.lng } });
-          else falhas.push(`${a.nome} (${a.codigo})`);
-        }
-        if (!comEnd.length) break;
+      setProgresso("Lendo o cadastro de colaboradores…");
+      const lidos = await supabase.from("colaboradores").select(COLUNAS).eq("ativo", true).order("nome").limit(5000);
+      if (lidos.error) throw new Error(lidos.error.message);
+      const todos = (lidos.data ?? []) as Colab[];
+      const comEnd = todos.filter((c) => c.endereco && c.cidade);
+      setSemEndereco(todos.length - comEnd.length);
+      const pendentes = comEnd.filter(geoVencida);
+      for (let i = 0; i < pendentes.length; i += LOTE) {
+        setProgresso(`Localizando endereços no Google Maps: ${i} de ${pendentes.length}…`);
+        await chamarApi("/api/extras/localizar", { ids: pendentes.slice(i, i + LOTE).map((c) => c.id) });
       }
-      setOrigem(o); setPessoas(achadas); setNaoAchados(falhas);
-    } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível importar a planilha."); }
+      const [novos, u] = await Promise.all([
+        pendentes.length ? supabase.from("colaboradores").select(COLUNAS).eq("ativo", true).limit(5000) : Promise.resolve({ data: comEnd, error: null }),
+        chamarApi<Resposta>("/api/maxtour/localizar", { unidade_id: unidadeId, itens: [] }),
+      ]);
+      if (novos.error) throw new Error(novos.error.message);
+      const base = ((novos.data ?? []) as Colab[]).filter((c) => c.endereco && c.cidade);
+      const achadas: PontoColab[] = [], falhas: string[] = [];
+      for (const c of base) {
+        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, ponto: { lat: c.lat, lng: c.lng } });
+        else falhas.push(`${c.nome} (${c.codigo})`);
+      }
+      setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
+      setOrigem(u.unidade?.ponto ?? null); setPessoas(achadas); setNaoAchados(falhas);
+    } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível carregar os colaboradores."); }
     finally { setProgresso(""); }
   };
 
   const roteiros: Roteiro[] = useMemo(() => (origem && pessoas.length ? montarRoteiros(origem, pessoas, capacidade) : []), [origem, pessoas, capacidade]);
-  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...pessoas.map((p) => p.ponto)], L, A), [origem, pessoas]);
+  const proj = useMemo(() => projetar([...(origem ? [origem] : []), ...pontosEmb, ...pessoas.map((p) => p.ponto)], L, A), [origem, pessoas, pontosEmb]);
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
@@ -77,9 +137,52 @@ export default function Maxtour() {
 
   return (
     <>
-      <TopoPagina titulo="Roteirização - Maxtour" subtitulo="Importe a lista de ativos: o app localiza o endereço de cada colaborador (colunas Endereco, Bairro e Cidade) no Google Maps e monta os roteiros a partir da unidade." />
+      <TopoPagina titulo="Roteirização - Maxtour" subtitulo="Cadastre os horários limite de chegada e os pontos pré-definidos. Os colaboradores e seus endereços vêm do cadastro, atualizado a cada Importação de Ativos." />
+      {erroTabelas && <div className="err">{erroTabelas}</div>}
+
       <section className="card">
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 }}>
+        <h3 style={{ marginTop: 0 }}>Horários limite de chegada no CD <Badge>{horarios.length}</Badge></h3>
+        {horarios.length > 0 && (
+          <ul style={{ margin: "0 0 12px", paddingLeft: 18 }}>
+            {horarios.map((h) => (
+              <li key={h.id}><strong>{hora(h.horario_chegada)}</strong> · {h.nome} <button type="button" className="ghost" onClick={() => remover("maxtour_horarios", h.id, `Remover o horário ${hora(h.horario_chegada)}?`)}>Remover</button></li>
+            ))}
+          </ul>
+        )}
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <Campo rotulo="Horário limite"><input type="time" value={novoHorario.hora} onChange={(e) => setNovoHorario({ ...novoHorario, hora: e.target.value })} /></Campo>
+          <Campo rotulo="Descrição (opcional)"><input value={novoHorario.nome} onChange={(e) => setNovoHorario({ ...novoHorario, nome: e.target.value })} placeholder="Ex.: 1º turno" /></Campo>
+          <button type="button" className="pri" disabled={salvando || !!erroTabelas} onClick={adicionarHorario}>Adicionar horário</button>
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <h3 style={{ marginTop: 0 }}>Pontos pré-definidos <Badge>{pontosEmb.length}</Badge></h3>
+        {pontosEmb.length > 0 && (
+          <div className="tw" style={{ marginBottom: 12, maxHeight: 320, overflow: "auto" }}>
+            <table>
+              <thead><tr><th>Ponto</th><th>Endereço</th><th>Cidade</th><th /></tr></thead>
+              <tbody>{pontosEmb.map((p) => (
+                <tr key={p.id}><td>{p.nome}</td><td>{[p.endereco, p.bairro].filter(Boolean).join(", ")}</td><td>{[p.cidade, p.uf].filter(Boolean).join(" / ")}</td>
+                  <td><button type="button" className="ghost" onClick={() => remover("maxtour_pontos", p.id, `Remover o ponto ${p.nome}?`)}>Remover</button></td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "flex-end" }}>
+          <Campo rotulo="Nome do ponto"><input value={novoPonto.nome} onChange={(e) => setNovoPonto({ ...novoPonto, nome: e.target.value })} placeholder="Ex.: Praça central" /></Campo>
+          <Campo rotulo="Endereço"><input value={novoPonto.endereco} onChange={(e) => setNovoPonto({ ...novoPonto, endereco: e.target.value })} placeholder="Rua e número" /></Campo>
+          <Campo rotulo="Bairro"><input value={novoPonto.bairro} onChange={(e) => setNovoPonto({ ...novoPonto, bairro: e.target.value })} /></Campo>
+          <Campo rotulo="Cidade"><input value={novoPonto.cidade} onChange={(e) => setNovoPonto({ ...novoPonto, cidade: e.target.value })} /></Campo>
+          <Campo rotulo="UF"><input value={novoPonto.uf} maxLength={2} onChange={(e) => setNovoPonto({ ...novoPonto, uf: e.target.value })} /></Campo>
+          <button type="button" className="pri" disabled={salvando || !!erroTabelas} onClick={adicionarPonto}>{salvando ? "Localizando…" : "Adicionar ponto"}</button>
+        </div>
+        <small className="texto-fraco bloco" style={{ marginTop: 8 }}>O endereço é localizado no Google Maps ao salvar.</small>
+      </section>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <h3 style={{ marginTop: 0 }}>Roteiro</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14, alignItems: "flex-end" }}>
           <Campo rotulo="Unidade (ponto de partida)">
             <select value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
               <option value="">Escolha…</option>
@@ -89,18 +192,17 @@ export default function Maxtour() {
           <Campo rotulo="Lugares por veículo" ajuda="Cada roteiro leva até esta quantidade de colaboradores.">
             <input type="number" min={1} max={200} value={capacidade} onChange={(e) => setCapacidade(Math.max(1, Number(e.target.value) || 1))} />
           </Campo>
-          <Campo rotulo="Lista de ativos (.xlsx)" ajuda="Mesmo modelo da Importação de Ativos.">
-            <input type="file" accept=".xlsx" disabled={!!progresso} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importar(f); }} />
-          </Campo>
+          <button type="button" className="pri" disabled={!!progresso} onClick={carregar}>{progresso ? "Carregando…" : "Montar roteiro com os colaboradores ativos"}</button>
         </div>
-        {progresso && <p className="texto-fraco" role="status" style={{ margin: "12px 0 0" }}>{progresso}</p>}
+        <p className="texto-fraco" style={{ margin: "10px 0 0" }}>Para atualizar a lista (novos, desligados, endereço alterado), importe a planilha em <Link href="/cadastros">Cadastros › Importação de Ativos</Link>.</p>
+        {progresso && <p className="texto-fraco" role="status" style={{ margin: "8px 0 0" }}>{progresso}</p>}
       </section>
 
       {erro && <div className="err" style={{ marginTop: 16 }}>{erro}</div>}
-      {(avisos.length > 0 || semEndereco > 0 || naoAchados.length > 0) && (
+      {(semEndereco > 0 || naoAchados.length > 0 || aproximados > 0) && (
         <div className="resumo-entrada" style={{ marginTop: 16 }}>
-          {avisos.map((a) => <div key={a}>{a}</div>)}
-          {semEndereco > 0 && <div>{semEndereco} colaborador(es) sem endereço ou cidade na planilha ficaram de fora.</div>}
+          {semEndereco > 0 && <div>{semEndereco} colaborador(es) sem endereço ou cidade no cadastro ficaram de fora.</div>}
+          {aproximados > 0 && <div>{aproximados} localizado(s) só pelo bairro ou pela cidade: a posição é aproximada.</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>
       )}
@@ -125,9 +227,10 @@ export default function Maxtour() {
                   </g>
                 );
               })}
+              {pontosEmb.map((p) => { const q = proj(p); return <rect key={p.id} x={q.x - 5} y={q.y - 5} width={10} height={10} fill="#111827" transform={`rotate(45 ${q.x} ${q.y})`}><title>{`Ponto: ${p.nome}`}</title></rect>; })}
               {origem && (() => { const q = proj(origem); return <g><circle cx={q.x} cy={q.y} r={9} fill="#fff" stroke="#0D2C54" strokeWidth={3} /><text x={q.x + 13} y={q.y + 4} fontSize={13} fontWeight={700} fill="#0D2C54">Unidade</text></g>; })()}
             </svg>
-            <small className="texto-fraco">Esquema dos pontos (sem ruas). Para ver o percurso nas ruas, abra o roteiro no Google Maps pelo botão de cada roteiro.</small>
+            <small className="texto-fraco">Esquema dos pontos (sem ruas). Losangos pretos são os pontos pré-definidos. Para ver o percurso nas ruas, abra o roteiro no Google Maps.</small>
           </div>
           <div className="row" style={{ marginBottom: 14 }}>
             <button type="button" className="ghost" onClick={exportar}>Exportar roteiros (Excel)</button>
