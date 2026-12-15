@@ -7,7 +7,7 @@ import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
 import { baixarXlsx } from "@/lib/xlsx";
-import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, nomeDaRegiao, projetar, semRegiao, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
@@ -144,6 +144,7 @@ export default function Maxtour() {
   const horariosDistintos = new Set(roteiros.map((r) => r.horario ?? "")).size;
   const semHorario = pessoas.filter((p) => !turnoDoHorario(p.horario)).length;
   const foraDasRegioes = useMemo(() => semRegiao(pessoas), [pessoas]);
+  const proprio = useMemo(() => comTransportePropio(pessoas), [pessoas]);
   const kmTotal = Math.round(roteiros.reduce((s, r) => s + r.km, 0) * 10) / 10;
 
   const exportar = () => baixarXlsx("roteirizacao-maxtour.xlsx", "Maxtour",
@@ -219,6 +220,7 @@ export default function Maxtour() {
           {semEndereco > 0 && <div>{semEndereco} colaborador(es) sem endereço ou cidade no cadastro ficaram de fora.</div>}
           {aproximados > 0 && <div>{aproximados} localizado(s) só pelo bairro ou pela cidade: a posição é aproximada.</div>}
           {pessoas.length > 0 && semHorario > 0 && <div>{semHorario} colaborador(es) sem início e fim de turno no cadastro (ex.: "CARGO DE CONFIANCA"): vão juntos no grupo "{SEM_HORARIO}".</div>}
+          {proprio.length > 0 && <div>Transporte próprio (fora dos roteiros): {proprio.map((c) => `${c.cidade} (${c.pessoas})`).join(", ")}.</div>}
           {foraDasRegioes.length > 0 && <div><strong>Preciso da sua decisão:</strong> {foraDasRegioes.reduce((s, c) => s + c.pessoas, 0)} colaborador(es) de cidades sem regra ficaram fora dos roteiros: {foraDasRegioes.map((c) => `${c.cidade} (${c.pessoas})`).join(", ")}.</div>}
           {naoAchados.length > 0 && <div>Não achei no mapa ({naoAchados.length}): {naoAchados.slice(0, 10).join(", ")}{naoAchados.length > 10 ? "…" : ""}</div>}
         </div>

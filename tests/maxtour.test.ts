@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkGoogleMaps, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { comTransportePropio, linkGoogleMaps, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -31,13 +31,14 @@ describe("roteirização Maxtour", () => {
     expect(montarRoteiros(origem, g, 44)).toHaveLength(1);
   });
   it("não mistura regiões: Extrema e Toledo/Munhoz são dedicadas; cidade sem regra fica de fora", () => {
-    const cid = ["Extrema", "Toledo", "Munhoz", "Bragança Paulista", "Vargem", "Extrema"];
+    const cid = ["Extrema", "Toledo", "Munhoz", "Bragança Paulista", "Vargem", "Extrema", "Itapeva", "Joanópolis"];
     const g = cid.map((c, i) => ({ ...gente[i], cidade: c, horario: "05:00-14:24" }));
     const r = montarRoteiros(origem, g, 44);
     expect(r.map((x) => [x.regiao, x.pessoas.map((p) => p.cidade)])).toEqual([
-      ["extrema", ["Extrema", "Extrema"]], ["toledo-munhoz", expect.arrayContaining(["Toledo", "Munhoz"])], ["braganca", ["Bragança Paulista"]],
+      ["extrema", ["Extrema", "Extrema"]], ["toledo-munhoz", expect.arrayContaining(["Toledo", "Munhoz"])], ["braganca", expect.arrayContaining(["Bragança Paulista", "Vargem"])],
     ]);
-    expect(semRegiao(g)).toEqual([{ cidade: "VARGEM", pessoas: 1 }]);
+    expect(semRegiao(g)).toEqual([{ cidade: "JOANÓPOLIS", pessoas: 1 }]);
+    expect(comTransportePropio(g)).toEqual([{ cidade: "ITAPEVA", pessoas: 1 }]);
   });
   it("sem gente não há roteiro", () => expect(montarRoteiros(origem, [], 4)).toEqual([]));
   it("monta o texto do endereço e o link", () => {

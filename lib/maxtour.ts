@@ -45,8 +45,11 @@ const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, 
 export const REGIOES: { id: string; nome: string; cidades: string[] }[] = [
   { id: "extrema", nome: "Extrema", cidades: ["extrema"] },
   { id: "toledo-munhoz", nome: "Toledo / Munhoz", cidades: ["toledo", "munhoz"] },
-  { id: "braganca", nome: "Bragança Paulista", cidades: ["braganca paulista"] },
+  { id: "braganca", nome: "Bragança Paulista / Vargem", cidades: ["braganca paulista", "vargem"] },
 ];
+/** Cidades de quem usa transporte próprio: ficam fora dos roteiros e não geram pergunta. */
+export const CIDADES_TRANSPORTE_PROPRIO = ["itapeva", "pedra bela", "embu"];
+export const transportePropio = (cidade: string | null | undefined) => CIDADES_TRANSPORTE_PROPRIO.includes(semAcento(cidade ?? ""));
 export const regiaoDaCidade = (cidade: string | null | undefined): string | null => {
   const c = semAcento(cidade ?? "");
   return REGIOES.find((r) => r.cidades.includes(c))?.id ?? null;
@@ -59,10 +62,17 @@ export function turnoDoHorario(horario: string | null | undefined): string | nul
   return horas.length >= 2 ? `${horas[0]}-${horas[horas.length - 1]}` : null;
 }
 
-/** Quem não é roteirizado ainda: cidade sem região definida, agrupados por cidade (para perguntar o que fazer). */
+/** Quem usa transporte próprio (cidades de CIDADES_TRANSPORTE_PROPRIO), agrupados por cidade. */
+export function comTransportePropio(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
+  const por = new Map<string, number>();
+  for (const p of pessoas) if (transportePropio(p.cidade)) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
+}
+
+/** Quem não é roteirizado e ninguém definiu o que fazer: cidade sem região nem transporte próprio, agrupados por cidade (para perguntar). */
 export function semRegiao(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (!regiaoDaCidade(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
