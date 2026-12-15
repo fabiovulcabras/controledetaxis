@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "./supabase-admin";
 
-export type Perfil = "admin" | "planejamento" | "consulta";
+export type Perfil = "admin" | "planejamento" | "consulta" | "maxtour";
 export type UsuarioApi = { id: string; nome: string; perfil: Perfil };
 
 /** Lê o usuário do token enviado pelo painel (Authorization: Bearer <access_token>) e confere o perfil. */

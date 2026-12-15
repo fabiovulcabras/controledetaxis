@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { associarPontos, comTransportePropio, linkGoogleMaps, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -63,5 +63,19 @@ describe("colaboradores x pontos", () => {
     expect(r.associacoes).toEqual([]);
     expect(r.semPontos.map((p) => p.id)).toEqual(["2"]);
     expect(montarRoteiros(origem, [adm("1", -22.85, -46.32, { proprio: true })], 4)).toEqual([]);
+  });
+});
+
+describe("publicação para a Max Tour", () => {
+  it("leva o ponto de embarque de cada pessoa e não leva o código", () => {
+    const p1 = { ...pessoa(1, -22.85, -46.32), codigo: "123", horario: "07:55-12:00/13:00-17:19" };
+    const [r] = montarRoteiros(origem, [p1], 4);
+    const pt = { id: "a", nome: "Ponto A", rota: "Extrema 1", turno: "08:00-18:00", lat: -22.8505, lng: -46.32, endereco: "R. A", bairro: null, cidade: "Extrema", horario_passagem: "06:28:00" };
+    const ass = associarPontos([p1], [pt]).associacoes;
+    const pub = montarPublicacao({ saida: { ...origem, endereco: "S" }, chegada: origem, capacidade: 4, horarios: [{ nome: "x", horario_chegada: "07:40:00" }], pontos: [pt, { ...pt, id: "b", lat: null as any }], roteiros: [r], associacoes: ass });
+    expect(pub.roteiros[0].pessoas[0]).toMatchObject({ nome: "P1", codigo: "", embarque: "Ponto A" });
+    expect(pub.pontos).toHaveLength(1);
+    expect(pub.pontos[0].horario_passagem).toBe("06:28");
+    expect(pub.horarios).toEqual([{ nome: "x", hora: "07:40" }]);
   });
 });

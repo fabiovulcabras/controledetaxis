@@ -195,3 +195,35 @@ export function motivoForaDoRoteiro(p: PontoColab): string | null {
   if (!regiaoDaCidade(p.cidade)) return `Cidade sem regra de roteirização (${(p.cidade ?? "sem cidade").toUpperCase()}): aguardando sua decisão`;
   return null;
 }
+
+/** Pessoa no retrato publicado: sem código nem telefone, só o necessário para a Max Tour rodar o roteiro. */
+export type PessoaPublicada = PontoColab & { embarque?: string | null; kmEmbarque?: number | null };
+export type RoteiroPublicado = Omit<Roteiro, "pessoas"> & { pessoas: PessoaPublicada[] };
+export type PontoPublicado = { nome: string; endereco: string; bairro: string | null; cidade: string | null; rota: string | null; turno: string | null; horario_passagem: string | null; lat: number; lng: number };
+export type PublicacaoMaxtour = {
+  saida: Ponto & { endereco: string };
+  chegada: Ponto;
+  capacidade: number;
+  horarios: { nome: string; hora: string }[];
+  pontos: PontoPublicado[];
+  roteiros: RoteiroPublicado[];
+};
+
+/** Monta o retrato do roteiro para a Max Tour (maxtour_publicado). Cada pessoa leva o ponto de embarque mais próximo, se houver. */
+export function montarPublicacao(a: {
+  saida: Ponto & { endereco: string }; chegada: Ponto; capacidade: number;
+  horarios: { nome: string; horario_chegada: string }[];
+  pontos: (PontoEmb & { endereco: string; bairro: string | null; cidade: string | null; horario_passagem: string | null })[];
+  roteiros: Roteiro[]; associacoes: Associacao[];
+}): PublicacaoMaxtour {
+  const porPessoa = new Map(a.associacoes.map((x) => [x.pessoa.id, x]));
+  return {
+    saida: a.saida, chegada: a.chegada, capacidade: a.capacidade,
+    horarios: a.horarios.map((h) => ({ nome: h.nome, hora: h.horario_chegada.slice(0, 5) })),
+    pontos: a.pontos.filter((p) => p.lat != null && p.lng != null).map((p) => ({ nome: p.nome, endereco: p.endereco, bairro: p.bairro, cidade: p.cidade, rota: p.rota, turno: p.turno, horario_passagem: p.horario_passagem ? p.horario_passagem.slice(0, 5) : null, lat: p.lat!, lng: p.lng! })),
+    roteiros: a.roteiros.map((r) => ({ ...r, pessoas: r.pessoas.map((p) => {
+      const x = porPessoa.get(p.id);
+      return { id: p.id, codigo: "", nome: p.nome, endereco: p.endereco, bairro: p.bairro, cidade: p.cidade, uf: p.uf, ponto: p.ponto, embarque: x?.ponto.nome ?? null, kmEmbarque: x?.km ?? null };
+    }) })),
+  };
+}

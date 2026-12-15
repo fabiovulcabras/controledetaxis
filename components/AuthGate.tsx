@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { supabase, supabaseConfigurado } from "@/lib/supabase";
 import BrandMark from "@/components/BrandMark";
 import Sidebar from "@/components/Sidebar";
@@ -8,7 +8,7 @@ import { Button, Input, PageHeader } from "@/components/UI";
 import { RetornoProvider } from "@/components/Retorno";
 import { AlertasProvider } from "@/components/AlertasPlanejamento";
 
-export type Profile = { id: string; nome: string; perfil: "admin" | "planejamento" | "consulta"; ativo?: boolean };
+export type Profile = { id: string; nome: string; perfil: "admin" | "planejamento" | "consulta" | "maxtour"; ativo?: boolean };
 export type NivelMenu = "todos" | "planejamento" | "admin";
 type Ctx = { profile: Profile; planejamento: boolean; admin: boolean };
 const AppCtx = createContext<Ctx>(null as any);
@@ -38,7 +38,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     let ativo = true;
     (async () => {
       if (!profile) { setMfa(null); return; }
-      if (profile.perfil === "consulta") { setMfa("ok"); return; }
+      if (profile.perfil === "consulta" || profile.perfil === "maxtour") { setMfa("ok"); return; }
       const { data: p } = await supabase.from("parametros").select("valor").eq("chave", "mfa_obrigatorio").maybeSingle();
       if (String(p?.valor ?? "").trim().toLowerCase() !== "sim") { if (ativo) setMfa("ok"); return; }
       const { data: nivel } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -49,6 +49,9 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     return () => { ativo = false; };
   }, [profile, session]);
   const path = usePathname();
+  const router = useRouter();
+  // Acesso externo da Max Tour: só a tela Roteirização - Maxtour
+  useEffect(() => { if (profile?.perfil === "maxtour" && !path.startsWith("/maxtour")) router.replace("/maxtour"); }, [profile, path, router]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -105,7 +108,9 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const admin = profile.perfil === "admin";
   const planejamento = admin || profile.perfil === "planejamento";
   const permitido = NAV.find(([href]) => (href === "/" ? path === "/" : path.startsWith(href)));
-  const bloqueado = permitido && ((permitido[2] === "planejamento" && !planejamento) || (permitido[2] === "admin" && !admin));
+  const soMaxtour = profile.perfil === "maxtour";
+  const bloqueado = soMaxtour ? !path.startsWith("/maxtour") : permitido && ((permitido[2] === "planejamento" && !planejamento) || (permitido[2] === "admin" && !admin));
+  const menu: [string, string, NivelMenu][] = soMaxtour ? [["/maxtour", "Roteirização - Maxtour", "todos"]] : NAV;
 
   return (
     <AppCtx.Provider value={{ profile, planejamento, admin }}>
@@ -119,7 +124,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
           <BrandMark />
           <strong>Controle de Táxis</strong>
         </header>
-        <Sidebar path={path} nav={NAV} planejamento={planejamento} admin={admin} profileName={profile.nome}
+        <Sidebar path={path} nav={menu} planejamento={planejamento} admin={admin} profileName={profile.nome}
           onSignOut={() => { void supabase.auth.signOut(); }} open={menuOpen} onClose={() => setMenuOpen(false)} />
         <main className="main">{bloqueado ? <p className="empty">Seu perfil não tem acesso a esta tela.</p> : children}</main>
       </div>

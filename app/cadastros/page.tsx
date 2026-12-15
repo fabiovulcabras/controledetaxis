@@ -324,7 +324,7 @@ function Parametros() {
   );
 }
 
-const PERFIS: Record<string, string> = { admin: "Administrador", planejamento: "Planejamento", consulta: "Consulta" };
+const PERFIS: Record<string, string> = { admin: "Administrador", planejamento: "Planejamento", consulta: "Consulta", maxtour: "Max Tour (só vê a roteirização publicada)" };
 
 function Usuarios() {
   const { avisar } = useRetorno();
@@ -358,7 +358,7 @@ function Usuarios() {
 
   return (
     <>
-      <TopoPagina titulo="Usuários do painel" subtitulo="Planejamento trata corridas e faturas; consulta só visualiza; administrador também mantém os cadastros.">
+      <TopoPagina titulo="Usuários do painel" subtitulo="Planejamento trata corridas e faturas; consulta só visualiza; Max Tour (externo) só vê a roteirização publicada; administrador também mantém os cadastros.">
         <button type="button" className="pri" onClick={() => setConvidando(true)}>+ Convidar usuário</button>
       </TopoPagina>
       {ok && <div className="ok">{ok}</div>}

@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const corpo = await req.json().catch(() => null);
   const email = String(corpo?.email ?? "").trim().toLowerCase();
   const nome = String(corpo?.nome ?? "").trim();
-  const perfil = ["admin", "planejamento", "consulta"].includes(corpo?.perfil) ? corpo.perfil : "consulta";
+  const perfil = ["admin", "planejamento", "consulta", "maxtour"].includes(corpo?.perfil) ? corpo.perfil : "consulta";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return erroJson("Informe um e-mail válido.");
   if (!nome) return erroJson("Informe o nome.");
 

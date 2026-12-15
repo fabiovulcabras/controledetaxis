@@ -6,8 +6,10 @@ import { chamarApi } from "@/lib/api";
 import { Badge, KpiCard } from "@/components/UI";
 import { Campo, TopoPagina } from "@/components/Formulario";
 import { useRetorno } from "@/components/Retorno";
+import { useApp } from "@/components/AuthGate";
+import MaxtourVisao from "@/components/MaxtourVisao";
 import { baixarXlsx } from "@/lib/xlsx";
-import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, motivoForaDoRoteiro, associarPontos, RAIO_PONTO_KM, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
+import { SEM_HORARIO, turnoDoHorario, linkGoogleMaps, montarRoteiros, comTransportePropio, nomeDaRegiao, projetar, semRegiao, motivoForaDoRoteiro, associarPontos, montarPublicacao, RAIO_PONTO_KM, textoParaMapa, type PontoColab, type Roteiro } from "@/lib/maxtour";
 
 type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | null; saida_lng: number | null; chegada_nome: string; chegada_lat: number; chegada_lng: number };
 type Ponto = { lat: number; lng: number };
@@ -24,7 +26,13 @@ const geoVencida = (c: Colab) => c.lat == null || !c.geo_em || Date.now() - new 
 const hora = (t: string) => t.slice(0, 5);
 const faltaTabela = (m: string) => /does not exist|could not find the table|schema cache/i.test(m);
 
+/** Perfil Max Tour (externo) só vê o roteiro publicado; os demais usam a tela completa. */
 export default function Maxtour() {
+  const { profile } = useApp();
+  return profile.perfil === "maxtour" ? <MaxtourVisao /> : <MaxtourPlanejamento />;
+}
+
+function MaxtourPlanejamento() {
   const { confirmar, avisar } = useRetorno();
   const [config, setConfig] = useState<Config | null>(null);
   const [capacidade, setCapacidade] = useState(44);
@@ -42,6 +50,7 @@ export default function Maxtour() {
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
   const [foraLocal, setForaLocal] = useState<{ codigo: string; nome: string; cidade: string; motivo: string }[]>([]);
+  const [publicadoEm, setPublicadoEm] = useState<string | null>(null);
   const [destacado, setDestacado] = useState<number | null>(null);
 
   const carregarCadastros = async () => {
@@ -77,6 +86,7 @@ export default function Maxtour() {
   useEffect(() => {
     void carregarCadastros();
     void carregarConfig();
+    void supabase.from("maxtour_publicado").select("publicado_em").eq("id", 1).maybeSingle().then(({ data }) => setPublicadoEm((data?.publicado_em as string | undefined) ?? null));
   }, []);
 
   /** Saída e chegada dos ônibus (tabela maxtour_config). A saída é localizada no Google Maps uma vez e guardada. */
@@ -176,6 +186,17 @@ export default function Maxtour() {
     [{ titulo: "Roteiro", largura: 9, formato: "inteiro" }, { titulo: "Turno (início-fim)", largura: 18 }, { titulo: "Região", largura: 20 }, { titulo: "Ordem", largura: 8, formato: "inteiro" }, { titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 },
       { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Km do roteiro (estimado)", largura: 22, formato: "decimal" }],
     roteiros.flatMap((r) => r.pessoas.map((p, i) => [r.numero, r.horario ?? SEM_HORARIO, nomeDaRegiao(r.regiao), i + 1, p.codigo, p.nome, p.endereco, p.bairro, p.cidade, i === 0 ? r.km : null])));
+
+  /** Grava o retrato do roteiro atual para a Max Tour (perfil externo, só leitura). */
+  const publicar = async () => {
+    if (!origem || !destino || !config) return;
+    if (!(await confirmar({ titulo: "Publicar o roteiro para a Max Tour?", texto: `${roteiros.length} roteiros e ${roteiros.reduce((n, r) => n + r.pessoas.length, 0)} colaboradores. A Max Tour passa a ver nomes, endereços e pontos, e a publicação anterior é substituída.`, confirmar: "Publicar" }))) return;
+    const dados = montarPublicacao({ saida: { ...origem, endereco: config.saida_endereco }, chegada: destino, capacidade: capacidade, horarios, pontos: pontosEmb, roteiros, associacoes: pontosAssoc.associacoes });
+    const { error } = await supabase.from("maxtour_publicado").upsert({ id: 1, dados, publicado_em: new Date().toISOString() });
+    if (error) { setErro(faltaTabela(error.message) ? "O banco ainda não tem o perfil Max Tour. Rode supabase/033_perfil_maxtour.sql no SQL Editor do Supabase." : error.message); return; }
+    setPublicadoEm(new Date().toISOString());
+    avisar("Roteiro publicado para a Max Tour.");
+  };
 
   const exportarPontos = () => baixarXlsx("colaboradores-pontos-maxtour.xlsx", "Pontos",
     [{ titulo: "Código", largura: 12 }, { titulo: "Colaborador", largura: 36 }, { titulo: "Endereço", largura: 44 }, { titulo: "Bairro", largura: 24 }, { titulo: "Cidade", largura: 22 }, { titulo: "Turno", largura: 14 }, { titulo: "Rota", largura: 20 }, { titulo: "Ponto mais próximo", largura: 44 }, { titulo: "Distância (km)", largura: 14, formato: "decimal" }, { titulo: "Situação", largura: 18 }],
@@ -330,6 +351,8 @@ export default function Maxtour() {
           </div>
           <div className="row" style={{ marginBottom: 14 }}>
             <button type="button" className="ghost" onClick={exportar}>Exportar roteiros (Excel)</button>
+            <button type="button" onClick={() => void publicar()}>Publicar roteiro para a Max Tour</button>
+            {publicadoEm && <small className="texto-fraco">Última publicação: {new Date(publicadoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" })}</small>}
           </div>
           {roteiros.map((r) => {
             const { url, cortado } = linkGoogleMaps(origem!, r, destino!);
