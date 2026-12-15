@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, motivoForaDoRoteiro, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, motivoForaDoRoteiro, quadroEmbarque, linksRotaPontos, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -87,5 +87,28 @@ describe("Menor Aprendiz", () => {
     expect(associarPontos([ap], [{ id: "a", nome: "A", rota: "Extrema 1", turno: "08:00-18:00", lat: -22.85, lng: -46.32 }])).toEqual({ associacoes: [], pontosVazios: [], semPontos: [] });
     expect(motivoForaDoRoteiro(ap)).toBe("Cargo Menor Aprendiz (fora da roteirização)");
     expect(semRegiao([{ ...ap, cidade: "Joanópolis" }])).toEqual([]);
+  });
+});
+
+describe("quadro de embarque da Max Tour", () => {
+  const pt = (nome: string, rota: string, turno: string, h: string) => ({ nome, endereco: "x", bairro: null, cidade: "Extrema", rota, turno, horario_passagem: h, lat: -22.8, lng: -46.3 });
+  const pe = (id: string, embarque: string | null) => ({ id, codigo: "", nome: `N${id}`, endereco: "", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat: 0, lng: 0 }, embarque });
+  const pub = {
+    saida: { lat: 0, lng: 0, endereco: "" }, chegada: { lat: -22.8, lng: -46.3 }, capacidade: 44, horarios: [],
+    pontos: [pt("B", "Extrema 1", "08:00-18:00", "06:40"), pt("A", "Extrema 1", "08:00-18:00", "06:30"), pt("C", "Toledo", "08:00-18:00", "06:35"), pt("D", "Extrema", "05:00-14:48", "03:25")],
+    roteiros: [{ numero: 1, pessoas: [pe("1", "A"), pe("2", "A"), pe("3", "B")], km: 1, horario: "07:55-17:19", regiao: "extrema" }, { numero: 2, pessoas: [pe("4", null)], km: 1, horario: "14:24-23:34", regiao: "extrema" }, { numero: 3, pessoas: [pe("5", "D")], km: 1, horario: "05:00-14:24", regiao: "extrema" }],
+  };
+  it("agrupa por turno e rota, ordena os pontos pelo horário e separa quem não tem ponto", () => {
+    const q = quadroEmbarque(pub);
+    expect(q.turnos.map((t) => [t.turno, t.passageiros])).toEqual([["05:00-14:48", 1], ["08:00-18:00", 3]]);
+    const adm = q.turnos[1];
+    expect(adm.rotas.map((r) => r.rota)).toEqual(["Extrema 1", "Toledo"]);
+    expect(adm.rotas[0].paradas.map((x) => [x.ponto.nome, x.pessoas.length])).toEqual([["A", 2], ["B", 1]]);
+    expect(adm.rotas[1].paradas[0].pessoas).toEqual([]);
+    expect(q.porEndereco.map((r) => r.horario)).toEqual(["14:24-23:34"]);
+  });
+  it("divide o link do Google Maps em partes encadeadas acima de 25 pontos", () => {
+    const links = linksRotaPontos(Array.from({ length: 27 }, (_, i) => ({ lat: i, lng: i })), { lat: 9, lng: 9 });
+    expect(links.map((u) => u.split("/dir/")[1].split("/").length)).toEqual([25, 4]);
   });
 });

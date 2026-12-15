@@ -200,7 +200,7 @@ export function motivoForaDoRoteiro(p: PontoColab): string | null {
 }
 
 /** Pessoa no retrato publicado: sem código nem telefone, só o necessário para a Max Tour rodar o roteiro. */
-export type PessoaPublicada = PontoColab & { embarque?: string | null; kmEmbarque?: number | null };
+export type PessoaPublicada = PontoColab & { embarque?: string | null; kmEmbarque?: number | null; embarqueTurno?: string | null; embarqueRota?: string | null };
 export type RoteiroPublicado = Omit<Roteiro, "pessoas"> & { pessoas: PessoaPublicada[] };
 export type PontoPublicado = { nome: string; endereco: string; bairro: string | null; cidade: string | null; rota: string | null; turno: string | null; horario_passagem: string | null; lat: number; lng: number };
 export type PublicacaoMaxtour = {
@@ -226,7 +226,56 @@ export function montarPublicacao(a: {
     pontos: a.pontos.filter((p) => p.lat != null && p.lng != null).map((p) => ({ nome: p.nome, endereco: p.endereco, bairro: p.bairro, cidade: p.cidade, rota: p.rota, turno: p.turno, horario_passagem: p.horario_passagem ? p.horario_passagem.slice(0, 5) : null, lat: p.lat!, lng: p.lng! })),
     roteiros: a.roteiros.map((r) => ({ ...r, pessoas: r.pessoas.map((p) => {
       const x = porPessoa.get(p.id);
-      return { id: p.id, codigo: "", nome: p.nome, endereco: p.endereco, bairro: p.bairro, cidade: p.cidade, uf: p.uf, ponto: p.ponto, embarque: x?.ponto.nome ?? null, kmEmbarque: x?.km ?? null };
+      return { id: p.id, codigo: "", nome: p.nome, endereco: p.endereco, bairro: p.bairro, cidade: p.cidade, uf: p.uf, ponto: p.ponto, embarque: x?.ponto.nome ?? null, kmEmbarque: x?.km ?? null, embarqueTurno: x?.ponto.turno ?? null, embarqueRota: x?.ponto.rota ?? null };
     }) })),
   };
+}
+
+export type ParadaQuadro = { ponto: PontoPublicado; pessoas: PessoaPublicada[] };
+export type RotaQuadro = { rota: string; paradas: ParadaQuadro[]; passageiros: number; primeira: string | null };
+export type TurnoQuadro = { turno: string; rotas: RotaQuadro[]; passageiros: number };
+
+const minutosDe = (t: string | null | undefined) => { const m = /^(\d\d):(\d\d)/.exec(t ?? ""); return m ? Number(m[1]) * 60 + Number(m[2]) : Infinity; };
+
+/**
+ * Quadro de embarque para a Max Tour: por turno e por rota, os pontos na ordem do horário e quem embarca em cada um.
+ * Quem não tem ponto de embarque (turno sem pontos cadastrados) fica em `porEndereco`, nos roteiros casa a casa.
+ */
+export function quadroEmbarque(pub: PublicacaoMaxtour): { turnos: TurnoQuadro[]; porEndereco: RoteiroPublicado[] } {
+  const embarcam = new Map<string, PessoaPublicada[]>();
+  const porEndereco: RoteiroPublicado[] = [];
+  for (const r of pub.roteiros) {
+    const turnoPonto = (r.horario && TURNOS_PONTOS[r.horario]) || null;
+    const semPonto: PessoaPublicada[] = [];
+    for (const p of r.pessoas) {
+      if (!p.embarque || !turnoPonto) { semPonto.push(p); continue; }
+      const k = `${p.embarqueTurno ?? turnoPonto}|${p.embarque}`;
+      embarcam.set(k, [...(embarcam.get(k) ?? []), p]);
+    }
+    if (semPonto.length) porEndereco.push({ ...r, pessoas: semPonto });
+  }
+  const turnos = new Map<string, Map<string, ParadaQuadro[]>>();
+  for (const pt of pub.pontos) {
+    if (!pt.turno) continue;
+    const rotas = turnos.get(pt.turno) ?? new Map<string, ParadaQuadro[]>();
+    const rota = pt.rota ?? "Sem rota";
+    rotas.set(rota, [...(rotas.get(rota) ?? []), { ponto: pt, pessoas: embarcam.get(`${pt.turno}|${pt.nome}`) ?? [] }]);
+    turnos.set(pt.turno, rotas);
+  }
+  const lista: TurnoQuadro[] = [...turnos].map(([turno, rotas]) => {
+    const rs: RotaQuadro[] = [...rotas].map(([rota, paradas]) => {
+      const ord = [...paradas].sort((a, b) => minutosDe(a.ponto.horario_passagem) - minutosDe(b.ponto.horario_passagem));
+      return { rota, paradas: ord, passageiros: ord.reduce((n, x) => n + x.pessoas.length, 0), primeira: ord[0]?.ponto.horario_passagem ?? null };
+    }).sort((a, b) => minutosDe(a.primeira) - minutosDe(b.primeira) || a.rota.localeCompare(b.rota));
+    return { turno, rotas: rs, passageiros: rs.reduce((n, r) => n + r.passageiros, 0) };
+  }).sort((a, b) => minutosDe(a.turno) - minutosDe(b.turno));
+  return { turnos: lista, porEndereco };
+}
+
+/** Links do Google Maps da rota de pontos (1º ponto → … → CD). Passa de 25 pontos, divide em partes encadeadas. */
+export function linksRotaPontos(paradas: Ponto[], destino: Ponto): string[] {
+  const todos = [...paradas, destino].map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`);
+  const links: string[] = [];
+  for (let i = 0; i < todos.length - 1; i += MAX_PONTOS_LINK - 1) links.push(`https://www.google.com/maps/dir/${todos.slice(i, i + MAX_PONTOS_LINK).join("/")}`);
+  return links;
 }

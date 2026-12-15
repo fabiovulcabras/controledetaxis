@@ -666,3 +666,9 @@ a.botao-link:hover { background: var(--navy-900); }
 .sugestoes { position: absolute; z-index: 20; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none; background: #fff; border: 1px solid var(--slate-200); border-radius: 10px; box-shadow: var(--shadow); }
 .sugestoes button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
 .sugestoes button:hover, .sugestoes button:focus-visible { background: var(--slate-50); }
+
+@media print {
+	.rota-embarque { break-inside: avoid; border: 1px solid #ccc; box-shadow: none; }
+	.rota-embarque table { font-size: 11px; }
+	.noprint-mapa { break-inside: avoid; }
+}
