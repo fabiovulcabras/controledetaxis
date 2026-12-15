@@ -18,6 +18,7 @@ const NAV: [string, string, NivelMenu][] = [
   ["/", "Visão geral", "todos"],
   ["/corridas", "Corridas", "todos"],
   ["/extras", "Extras", "planejamento"],
+  ["/maxtour", "Roteirização - Maxtour", "planejamento"],
   ["/relatorios", "Relatórios", "todos"],
   ["/conciliacao", "Conciliação", "planejamento"],
   ["/portais", "Portais dos fornecedores", "planejamento"],
