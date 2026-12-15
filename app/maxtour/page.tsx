@@ -46,7 +46,7 @@ export default function Maxtour() {
   const carregarCadastros = async () => {
     const [h, p] = await Promise.all([
       supabase.from("maxtour_horarios").select("id,nome,horario_chegada").eq("ativo", true).order("horario_chegada"),
-      supabase.from("maxtour_pontos").select("id,nome,endereco,bairro,cidade,uf,lat,lng,rota,turno,horario_passagem").eq("ativo", true).order("rota").order("horario_passagem"),
+      supabase.from("maxtour_pontos").select("id,nome,endereco,bairro,cidade,uf,lat,lng,rota,turno,horario_passagem").eq("ativo", true).order("turno").order("rota").order("horario_passagem"),
     ]);
     const e = h.error ?? p.error;
     if (e) { setErroTabelas(faltaTabela(e.message) ? "O banco ainda não tem as tabelas do Maxtour. Rode supabase/028_maxtour.sql no SQL Editor do Supabase e recarregue a página." : e.message); return; }
@@ -198,9 +198,9 @@ export default function Maxtour() {
         {pontosEmb.length > 0 && (
           <div className="tw" style={{ marginBottom: 12, maxHeight: 420, overflow: "auto" }}>
             <table>
-              <thead><tr><th>Rota</th><th>Horário</th><th>Ponto</th><th>Endereço</th><th>Mapa</th><th /></tr></thead>
+              <thead><tr><th>Turno</th><th>Rota</th><th>Horário</th><th>Ponto</th><th>Endereço</th><th>Mapa</th><th /></tr></thead>
               <tbody>{pontosEmb.map((p) => (
-                <tr key={p.id}><td>{p.rota ?? "—"}</td><td>{p.horario_passagem ? p.horario_passagem.slice(0, 5) : "—"}</td><td>{p.nome}</td><td>{[p.endereco, p.bairro].filter(Boolean).join(", ")}</td><td>{p.lat != null ? "✓" : <Badge variant="warning">Sem posição</Badge>}</td>
+                <tr key={p.id}><td>{p.turno ?? "—"}</td><td>{p.rota ?? "—"}</td><td>{p.horario_passagem ? p.horario_passagem.slice(0, 5) : "—"}</td><td>{p.nome}</td><td>{[p.endereco, p.bairro].filter(Boolean).join(", ")}</td><td>{p.lat != null ? "✓" : <Badge variant="warning">Sem posição</Badge>}</td>
                   <td><button type="button" className="ghost" onClick={() => remover("maxtour_pontos", p.id, `Remover o ponto ${p.nome}?`)}>Remover</button></td></tr>
               ))}</tbody>
             </table>
