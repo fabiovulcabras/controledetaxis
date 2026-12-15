@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, motivoForaDoRoteiro, quadroEmbarque, linksRotaPontos, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, motivoForaDoRoteiro, terceiroTurno, quadroEmbarque, linksRotaPontos, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -110,5 +110,17 @@ describe("quadro de embarque da Max Tour", () => {
   it("divide o link do Google Maps em partes encadeadas acima de 25 pontos", () => {
     const links = linksRotaPontos(Array.from({ length: 27 }, (_, i) => ({ lat: i, lng: i })), { lat: 9, lng: 9 });
     expect(links.map((u) => u.split("/dir/")[1].split("/").length)).toEqual([25, 4]);
+  });
+});
+
+describe("terceiro turno", () => {
+  it("20:28-05:00 fica fora dos roteiros e dos pontos", () => {
+    const n = { ...pessoa(1, -22.85, -46.32), horario: "20:28-00:10/01:10-05:00" };
+    expect(terceiroTurno(n.horario)).toBe(true);
+    expect(terceiroTurno("05:00-11:30/12:30-14:24")).toBe(false);
+    expect(montarRoteiros(origem, [n], 4)).toEqual([]);
+    expect(associarPontos([n], [{ id: "a", nome: "A", rota: "Extrema 1", turno: "05:00-14:48", lat: -22.85, lng: -46.32 }]).semPontos).toEqual([]);
+    expect(motivoForaDoRoteiro(n)).toBe("Terceiro turno (20:28-05:00): fora da roteirização");
+    expect(semRegiao([{ ...n, cidade: "Joanópolis" }])).toEqual([]);
   });
 });

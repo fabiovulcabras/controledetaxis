@@ -56,6 +56,11 @@ export const regiaoDaCidade = (cidade: string | null | undefined): string | null
 };
 /** Cargos que não entram na roteirização (Menor Aprendiz). */
 export const menorAprendiz = (cargo: string | null | undefined) => semAcento(cargo ?? "").includes("menor aprendiz");
+/** Terceiro turno (20:28 às 05:00): não entra na roteirização. */
+export const TURNO_FORA_ROTEIRO = "20:28-05:00";
+export const terceiroTurno = (horario: string | null | undefined) => turnoDoHorario(horario) === TURNO_FORA_ROTEIRO;
+/** Quem a regra tira da roteirização, sem depender de endereço: Menor Aprendiz e terceiro turno. */
+export const foraPorRegra = (p: Pick<PontoColab, "cargo" | "horario">) => menorAprendiz(p.cargo) || terceiroTurno(p.horario);
 export const nomeDaRegiao = (id: string | null) => REGIOES.find((r) => r.id === id)?.nome ?? "";
 
 /** Só o início e o fim do turno: "05:00-11:30/12:30-14:24" → "05:00-14:24"; "13:33 AS 17:33" → "13:33-17:33". Sem duas horas: null. */
@@ -67,14 +72,14 @@ export function turnoDoHorario(horario: string | null | undefined): string | nul
 /** Quem usa transporte próprio (cidades de CIDADES_TRANSPORTE_PROPRIO), agrupados por cidade. */
 export function comTransportePropio(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (!menorAprendiz(p.cargo) && (p.proprio || transportePropio(p.cidade))) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!foraPorRegra(p) && (p.proprio || transportePropio(p.cidade))) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
 /** Quem não é roteirizado e ninguém definiu o que fazer: cidade sem região nem transporte próprio, agrupados por cidade (para perguntar). */
 export function semRegiao(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (!p.proprio && !menorAprendiz(p.cargo) && !regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!p.proprio && !foraPorRegra(p) && !regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
@@ -86,7 +91,7 @@ export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade:
   const grupos = new Map<string, PontoColab[]>();
   for (const p of pessoas) {
     const regiao = regiaoDaCidade(p.cidade);
-    if (!regiao || p.proprio || menorAprendiz(p.cargo)) continue;
+    if (!regiao || p.proprio || foraPorRegra(p)) continue;
     const chave = `${turnoDoHorario(p.horario) ?? ""}|${regiao}`;
     grupos.set(chave, [...(grupos.get(chave) ?? []), p]);
   }
@@ -175,7 +180,7 @@ export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm
   const usados = new Set<string>();
   for (const pessoa of pessoas) {
     const regiao = regiaoDaCidade(pessoa.cidade);
-    if (pessoa.proprio || menorAprendiz(pessoa.cargo) || !regiao) continue;
+    if (pessoa.proprio || foraPorRegra(pessoa) || !regiao) continue;
     const t = turnoDoHorario(pessoa.horario);
     const turnoPonto = t ? TURNOS_PONTOS[t] : undefined;
     const cands = turnoPonto ? comPos.filter((p) => p.turno === turnoPonto && regiaoDaRota(p.rota) === regiao) : [];
@@ -193,6 +198,7 @@ export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm
 /** Por que o colaborador não entra nos roteiros (null se entra). Não cobre quem nem chegou a ser localizado no mapa. */
 export function motivoForaDoRoteiro(p: PontoColab): string | null {
   if (menorAprendiz(p.cargo)) return "Cargo Menor Aprendiz (fora da roteirização)";
+  if (terceiroTurno(p.horario)) return `Terceiro turno (${TURNO_FORA_ROTEIRO}): fora da roteirização`;
   if (p.proprio) return "Transporte próprio (definido no cadastro)";
   if (transportePropio(p.cidade)) return `Transporte próprio (cidade ${(p.cidade ?? "").toUpperCase()})`;
   if (!regiaoDaCidade(p.cidade)) return `Cidade sem regra de roteirização (${(p.cidade ?? "sem cidade").toUpperCase()}): aguardando sua decisão`;
