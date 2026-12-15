@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
+import { associarPontos, comTransportePropio, linkGoogleMaps, montarPublicacao, motivoForaDoRoteiro, montarRoteiros, semRegiao, textoParaMapa, turnoDoHorario, type PontoColab } from "../lib/maxtour";
 
 const origem = { lat: -22.85, lng: -46.32 };
 const pessoa = (i: number, lat: number, lng: number): PontoColab => ({ id: String(i), codigo: String(i), nome: `P${i}`, endereco: "R", bairro: null, cidade: "Extrema", uf: "MG", ponto: { lat, lng } });
@@ -77,5 +77,15 @@ describe("publicação para a Max Tour", () => {
     expect(pub.pontos).toHaveLength(1);
     expect(pub.pontos[0].horario_passagem).toBe("06:28");
     expect(pub.horarios).toEqual([{ nome: "x", hora: "07:40" }]);
+  });
+});
+
+describe("Menor Aprendiz", () => {
+  it("fica fora dos roteiros, dos pontos e das contagens", () => {
+    const ap = { ...pessoa(1, -22.85, -46.32), cargo: "MENOR APRENDIZ", horario: "07:55-12:00/13:00-17:19" };
+    expect(montarRoteiros(origem, [ap], 4)).toEqual([]);
+    expect(associarPontos([ap], [{ id: "a", nome: "A", rota: "Extrema 1", turno: "08:00-18:00", lat: -22.85, lng: -46.32 }])).toEqual({ associacoes: [], pontosVazios: [], semPontos: [] });
+    expect(motivoForaDoRoteiro(ap)).toBe("Cargo Menor Aprendiz (fora da roteirização)");
+    expect(semRegiao([{ ...ap, cidade: "Joanópolis" }])).toEqual([]);
   });
 });

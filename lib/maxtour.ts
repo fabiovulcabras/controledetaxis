@@ -3,7 +3,7 @@
 import { distanciaReta, type Ponto } from "./distancia";
 import type { Ativo } from "./importacao-ativos";
 
-export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (horario_fixo do cadastro, ou a coluna Horario da planilha de ativos). */ horario?: string | null; /** Transporte próprio definido no cadastro: fica fora dos roteiros. */ proprio?: boolean };
+export type PontoColab = { id: string; codigo: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; ponto: Ponto; /** Horário de trabalho (horario_fixo do cadastro, ou a coluna Horario da planilha de ativos). */ horario?: string | null; /** Transporte próprio definido no cadastro: fica fora dos roteiros. */ proprio?: boolean; /** Cargo do cadastro (coluna Cargo da planilha de ativos). */ cargo?: string | null };
 export type Roteiro = { numero: number; pessoas: PontoColab[]; km: number; /** Turno (início-fim, ex.: "05:00-14:24") de quem vai neste roteiro; null se o cadastro não tem horário de turno. */ horario: string | null; /** Região atendida (id de REGIOES). */ regiao: string };
 
 const FATOR_RUA = 1.3;
@@ -54,6 +54,8 @@ export const regiaoDaCidade = (cidade: string | null | undefined): string | null
   const c = semAcento(cidade ?? "");
   return REGIOES.find((r) => r.cidades.includes(c))?.id ?? null;
 };
+/** Cargos que não entram na roteirização (Menor Aprendiz). */
+export const menorAprendiz = (cargo: string | null | undefined) => semAcento(cargo ?? "").includes("menor aprendiz");
 export const nomeDaRegiao = (id: string | null) => REGIOES.find((r) => r.id === id)?.nome ?? "";
 
 /** Só o início e o fim do turno: "05:00-11:30/12:30-14:24" → "05:00-14:24"; "13:33 AS 17:33" → "13:33-17:33". Sem duas horas: null. */
@@ -65,14 +67,14 @@ export function turnoDoHorario(horario: string | null | undefined): string | nul
 /** Quem usa transporte próprio (cidades de CIDADES_TRANSPORTE_PROPRIO), agrupados por cidade. */
 export function comTransportePropio(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (p.proprio || transportePropio(p.cidade)) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!menorAprendiz(p.cargo) && (p.proprio || transportePropio(p.cidade))) { const c = (p.cidade ?? "").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
 /** Quem não é roteirizado e ninguém definiu o que fazer: cidade sem região nem transporte próprio, agrupados por cidade (para perguntar). */
 export function semRegiao(pessoas: PontoColab[]): { cidade: string; pessoas: number }[] {
   const por = new Map<string, number>();
-  for (const p of pessoas) if (!p.proprio && !regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
+  for (const p of pessoas) if (!p.proprio && !menorAprendiz(p.cargo) && !regiaoDaCidade(p.cidade) && !transportePropio(p.cidade)) { const c = (p.cidade ?? "(sem cidade)").toUpperCase(); por.set(c, (por.get(c) ?? 0) + 1); }
   return [...por].map(([cidade, n]) => ({ cidade, pessoas: n })).sort((x, y) => y.pessoas - x.pessoas);
 }
 
@@ -84,7 +86,7 @@ export function montarRoteiros(origem: Ponto, pessoas: PontoColab[], capacidade:
   const grupos = new Map<string, PontoColab[]>();
   for (const p of pessoas) {
     const regiao = regiaoDaCidade(p.cidade);
-    if (!regiao || p.proprio) continue;
+    if (!regiao || p.proprio || menorAprendiz(p.cargo)) continue;
     const chave = `${turnoDoHorario(p.horario) ?? ""}|${regiao}`;
     grupos.set(chave, [...(grupos.get(chave) ?? []), p]);
   }
@@ -173,7 +175,7 @@ export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm
   const usados = new Set<string>();
   for (const pessoa of pessoas) {
     const regiao = regiaoDaCidade(pessoa.cidade);
-    if (pessoa.proprio || !regiao) continue;
+    if (pessoa.proprio || menorAprendiz(pessoa.cargo) || !regiao) continue;
     const t = turnoDoHorario(pessoa.horario);
     const turnoPonto = t ? TURNOS_PONTOS[t] : undefined;
     const cands = turnoPonto ? comPos.filter((p) => p.turno === turnoPonto && regiaoDaRota(p.rota) === regiao) : [];
@@ -190,6 +192,7 @@ export function associarPontos(pessoas: PontoColab[], pontos: PontoEmb[], raioKm
 
 /** Por que o colaborador não entra nos roteiros (null se entra). Não cobre quem nem chegou a ser localizado no mapa. */
 export function motivoForaDoRoteiro(p: PontoColab): string | null {
+  if (menorAprendiz(p.cargo)) return "Cargo Menor Aprendiz (fora da roteirização)";
   if (p.proprio) return "Transporte próprio (definido no cadastro)";
   if (transportePropio(p.cidade)) return `Transporte próprio (cidade ${(p.cidade ?? "").toUpperCase()})`;
   if (!regiaoDaCidade(p.cidade)) return `Cidade sem regra de roteirização (${(p.cidade ?? "sem cidade").toUpperCase()}): aguardando sua decisão`;

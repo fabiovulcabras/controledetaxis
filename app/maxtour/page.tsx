@@ -15,13 +15,13 @@ type Config = { saida_nome: string; saida_endereco: string; saida_lat: number | 
 type Ponto = { lat: number; lng: number };
 type Horario = { id: string; nome: string; horario_chegada: string };
 type PontoEmbarque = { id: string; nome: string; endereco: string; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; rota: string | null; turno: string | null; horario_passagem: string | null };
-type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; horario: string | null; horario_fixo: string | null; transporte_proprio: boolean | null };
+type Colab = { id: string; codigo: string; nome: string; endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null; lat: number | null; lng: number | null; geo_precisao: string | null; geo_em: string | null; cargo: string | null; horario: string | null; horario_fixo: string | null; transporte_proprio: boolean | null };
 type Resposta = { unidade: { ponto: Ponto; texto: string } | null; pontos: { id: string; lat: number | null; lng: number | null }[] };
 
 const CORES = ["#0D2C54", "#d97706", "#15803d", "#b91c1c", "#7c3aed", "#0e7490", "#be185d", "#4d7c0f", "#c2410c", "#475569"];
 const LOTE = 25;
 const L = 860, A = 520;
-const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em,horario,horario_fixo,transporte_proprio";
+const COLUNAS = "id,codigo,nome,endereco,bairro,cidade,uf,lat,lng,geo_precisao,geo_em,cargo,horario,horario_fixo,transporte_proprio";
 const geoVencida = (c: Colab) => c.lat == null || !c.geo_em || Date.now() - new Date(c.geo_em).getTime() > 30 * 86400_000;
 const hora = (t: string) => t.slice(0, 5);
 const faltaTabela = (m: string) => /does not exist|could not find the table|schema cache/i.test(m);
@@ -160,7 +160,7 @@ function MaxtourPlanejamento() {
       const base = ((novos.data ?? []) as Colab[]).filter((c) => c.endereco && c.cidade);
       const achadas: PontoColab[] = [], falhas: string[] = [];
       for (const c of base) {
-        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario_fixo || c.horario, proprio: !!c.transporte_proprio, ponto: { lat: c.lat, lng: c.lng } });
+        if (c.lat != null && c.lng != null) achadas.push({ id: c.id, codigo: c.codigo, nome: c.nome, endereco: c.endereco ?? "", bairro: c.bairro, cidade: c.cidade, uf: c.uf, horario: c.horario_fixo || c.horario, proprio: !!c.transporte_proprio, cargo: c.cargo, ponto: { lat: c.lat, lng: c.lng } });
         else { falhas.push(`${c.nome} (${c.codigo})`); semEnd.push({ codigo: c.codigo, nome: c.nome, cidade: c.cidade ?? "", motivo: "Endereço não encontrado no mapa" }); }
       }
       setAproximados(base.filter((c) => c.lat != null && c.geo_precisao && c.geo_precisao !== "endereco").length);
